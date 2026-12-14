@@ -975,3 +975,132 @@ function json(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
 }
+
+// =====================================================================
+//  SELF-UPDATE — pulls this file from GitHub (main) and redeploys itself
+// =====================================================================
+// Every 15 minutes `selfUpdate` fetches apps-script/Code.gs from the repo's main
+// branch. If it differs from the code in this project, it replaces the Code file,
+// saves a new version and points the web app deployment(s) at it, so the app's
+// URL never changes. Each update is logged on the "Script updates" tab.
+//
+// ONE-TIME SETUP (laptop):
+//  1. script.google.com/home/usersettings ▸ turn "Google Apps Script API" ON.
+//  2. Project Settings ▸ tick "Show appsscript.json manifest file in editor", then
+//     add the "oauthScopes" list from apps-script/appsscript-scopes.txt to it.
+//  3. Run `installSelfUpdate` once (toolbar dropdown ▸ Run) and approve access.
+const SELF_UPDATE_URL = 'https://raw.githubusercontent.com/sjloper824/toast-performace-system-log/main/apps-script/Code.gs';
+const SELF_UPDATE_LOG = 'Script updates';
+const SCRIPT_API = 'https://script.googleapis.com/v1/projects/';
+
+function installSelfUpdate() {
+  const already = ScriptApp.getProjectTriggers().some(function (t) {
+    return t.getHandlerFunction() === 'selfUpdate';
+  });
+  if (!already) {
+    ScriptApp.newTrigger('selfUpdate').timeBased().everyMinutes(15).create();
+  }
+  const res = selfUpdate(true);
+  Logger.log('Self-update ready: ' + JSON.stringify(res));
+}
+
+function scriptApi_(method, path, body) {
+  const opts = {
+    method: method,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  };
+  if (body) { opts.contentType = 'application/json'; opts.payload = JSON.stringify(body); }
+  const r = UrlFetchApp.fetch(SCRIPT_API + ScriptApp.getScriptId() + path, opts);
+  const code = r.getResponseCode();
+  const text = r.getContentText();
+  if (code >= 300) throw new Error('Apps Script API ' + method + ' ' + path + ' -> ' + code + ': ' + text.slice(0, 300));
+  return text ? JSON.parse(text) : {};
+}
+
+function shortHash_(s) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, s, Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); })
+    .join('').slice(0, 10);
+}
+
+function selfUpdateLog_(result, version, hash, note) {
+  try {
+    const ss = SpreadsheetApp.openById(SHEET_ID);
+    let sh = ss.getSheetByName(SELF_UPDATE_LOG);
+    if (!sh) {
+      sh = ss.insertSheet(SELF_UPDATE_LOG);
+      sh.appendRow(['time', 'result', 'version', 'code_md5', 'note']);
+    }
+    const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+    sh.appendRow([stamp, result, version || '', hash || '', String(note || '').slice(0, 500)]);
+  } catch (e) { /* logging must never break the update */ }
+}
+
+// force = true redeploys even when the code already matches (used by installSelfUpdate).
+function selfUpdate(force) {
+  force = force === true;
+  const cache = CacheService.getScriptCache();
+  let hash = '';
+  try {
+    const r = UrlFetchApp.fetch(SELF_UPDATE_URL + '?t=' + Date.now(), { muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) throw new Error('GitHub fetch -> ' + r.getResponseCode());
+    const src = r.getContentText();
+    hash = shortHash_(src);
+    // Never install something that would lose the updater or the app's endpoints.
+    if (src.length < 20000 || src.indexOf('function selfUpdate(') < 0 ||
+        src.indexOf('function doGet(') < 0 || src.indexOf('function doPost(') < 0) {
+      throw new Error('GitHub copy failed safety checks (' + src.length + ' chars); not installed');
+    }
+    if (!force && cache.get('self_update_hash') === hash) return { ok: true, changed: false };
+
+    const content = scriptApi_('get', '/content');
+    const files = content.files || [];
+    let target = files.filter(function (f) { return f.type === 'SERVER_JS' && f.name === 'Code'; })[0];
+    if (!target) {
+      const js = files.filter(function (f) { return f.type === 'SERVER_JS'; });
+      if (js.length !== 1) throw new Error('Could not find the Code file (' + js.length + ' script files)');
+      target = js[0];
+    }
+    const changed = target.source !== src;
+    if (!changed && !force) {
+      cache.put('self_update_hash', hash, 21600);
+      return { ok: true, changed: false };
+    }
+    if (changed) {
+      target.source = src;
+      scriptApi_('put', '/content', {
+        files: files.map(function (f) { return { name: f.name, type: f.type, source: f.source }; })
+      });
+    }
+    const ver = scriptApi_('post', '/versions', { description: 'auto from GitHub ' + hash });
+    const deps = (scriptApi_('get', '/deployments').deployments || []).filter(function (d) {
+      return d.deploymentConfig && d.deploymentConfig.versionNumber &&
+        (d.entryPoints || []).some(function (p) { return p.entryPointType === 'WEB_APP'; });
+    });
+    if (!deps.length) throw new Error('No web app deployment found to update');
+    deps.forEach(function (d) {
+      scriptApi_('put', '/deployments/' + d.deploymentId, {
+        deploymentConfig: {
+          scriptId: ScriptApp.getScriptId(),
+          versionNumber: ver.versionNumber,
+          manifestFileName: 'appsscript',
+          description: 'auto from GitHub ' + hash
+        }
+      });
+    });
+    cache.put('self_update_hash', hash, 21600);
+    cache.remove('self_update_err');
+    selfUpdateLog_(changed ? 'updated' : 'redeployed', ver.versionNumber, hash,
+      deps.length + ' deployment(s)');
+    return { ok: true, changed: changed, version: ver.versionNumber, hash: hash };
+  } catch (err) {
+    const msg = String(err && err.message || err);
+    // Log each distinct error once, not every 15 minutes.
+    if (cache.get('self_update_err') !== msg) {
+      cache.put('self_update_err', msg, 21600);
+      selfUpdateLog_('error', '', hash, msg);
+    }
+    return { ok: false, error: msg };
+  }
+}
