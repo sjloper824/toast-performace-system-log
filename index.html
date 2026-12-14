@@ -4548,41 +4548,26 @@ function App() {
   })).sort((a, b) => a.date < b.date ? 1 : -1);
   const runTxt = r => `${r.dist}${r.hr ? ` at avg HR ${r.hr}` : ""}`;
   const isHardRow = r => !!r && String(r.day_type || "").toUpperCase() === "HARD";
+  // One sentence: what today is and why. The plan's own note is the "why" when there is one.
   const introLines = (() => {
     if (!todayRow) return [];
-    const kind = isHardRow(todayRow) ? "Hard day" : String(todayRow.day_type || "").toUpperCase() === "EASY" ? "Easy day" : "";
     const session = String(todayRow.session || "");
-    const tomorrowParsed = parsePrescription(tomorrowRow && tomorrowRow.prescription);
-    const tomorrowUps = isLiftingSession(tomorrowRow, tomorrowParsed) ? upsFor(tomorrowRow, tomorrowParsed, tomorrowIso) : [];
-    const tDetail = !tomorrowRow ? "" : tomorrowUps.length ? `, with ${tomorrowUps[0].replace(/ \(\+(\S+) lb\)$/, " going up $1 lb")}` : isRestRow(tomorrowRow) ? tomorrowRow.note ? ` (${tomorrowRow.note})` : "" : /\brun\b/i.test(tomorrowRow.session || "") && tomorrowRow.prescription ? ` (${String(tomorrowRow.prescription).split(",")[0]})` : "";
-    const lookAhead = tomorrowRow ? `Tomorrow: ${tomorrowRow.session}${tDetail}${isHardRow(tomorrowRow) && !isHardRow(todayRow) ? ", so keep today easy and recover." : "."}` : "";
-    const weekLine = trainingDays.length ? `${doneDays.length} of ${trainingDays.length} sessions done this week.` : "";
-    if (todayIsLift) {
-      const ups = upsFor(todayRow, todayParsed, todayIso);
-      const news = todayParsed.exercises.map(p => canonicalMovement(p.name)).filter(n => changeVsLast({
-        weight: "",
-        reps: ""
-      }, n).dir === "new");
-      let first = ups.length ? `moving up on ${listJoin(ups)}; holding the rest.` : "holding your weights; focus on clean, solid reps.";
-      if (news.length) first += ` First time on ${listJoin(news)}.`;
-      return [kind ? `${kind}: ${first}` : first, generalNote || recapFocus[0], lookAhead].filter(Boolean).slice(0, 3);
-    }
-    if (/\brun\b/i.test(session)) {
-      const todayRun = runSummaries.find(r => r.date === todayIso);
-      const lastRun = runSummaries.find(r => r.date < todayIso);
-      const goal = todayRow.prescription ? `${todayRow.prescription}.` : "keep it conversational.";
-      const first = todayRun ? `Run done: ${runTxt(todayRun)}${todayRun.hr && /under 150/i.test(todayRow.prescription || "") ? todayRun.hr < 150 ? ", right in the easy zone." : ", a bit above the easy zone." : "."}` : `${kind ? kind + ": " : ""}${goal}`;
-      const second = todayRun ? lastRun ? `Last run before this: ${runTxt(lastRun)} on ${shortDate(lastRun.date)}.` : "" : lastRun ? `Your last run was ${runTxt(lastRun)} on ${shortDate(lastRun.date)}; aim to match that effort or lower.` : "";
-      return [first, generalNote || second, lookAhead].filter(Boolean).slice(0, 3);
-    }
     const sentence = t => /[.!?]$/.test(t) ? t : t + ".";
-    if (isRestRow(todayRow)) return [sentence(`Rest day${generalNote ? `: ${generalNote}` : ""}`), lookAhead, weekLine].filter(Boolean).slice(0, 3);
-    // CrossFit / other: the first sentence of the prescription, plus any baseline to beat.
-    const rx = String(todayRow.prescription || "");
-    const firstRx = rx.split(/(?<=\.)\s+/)[0];
-    const baseline = (rx.match(/baseline\s+([^.]+?)(?:\s*\(([^)]+)\))?(?:\.|$)/i) || []).slice(1);
-    const baseLine = baseline[0] ? `Your baseline is ${baseline[0].trim()}${baseline[1] ? ` from ${baseline[1]}` : ""}; try to beat it.` : "";
-    return [sentence(`${kind ? kind + ": " : ""}${firstRx && firstRx !== rx.slice(0, 0) ? firstRx.replace(/\.$/, "") : session}`), baseLine || (generalNote ? sentence(generalNote) : "") || recapFocus[0], lookAhead || weekLine].filter(Boolean).slice(0, 3);
+    const lower1 = t => t.charAt(0).toLowerCase() + t.slice(1);
+    let why = String(todayRow.note || "").trim();
+    if (!why) {
+      if (todayIsLift) {
+        const ups = upsFor(todayRow, todayParsed, todayIso);
+        why = ups.length ? `pushing ${listJoin(ups.slice(0, 2)).replace(/ \(\+(\S+) lb\)/g, " up $1 lb")} while the rest holds` : "holding your weights and building clean, solid reps";
+      } else if (/\brun\b/i.test(session)) {
+        why = `${String(todayRow.prescription || "").split(",")[0] || "easy miles"}, kept easy to build your aerobic base`;
+      } else if (isRestRow(todayRow)) {
+        why = tomorrowRow ? `recovery before tomorrow's ${tomorrowRow.session}` : "recovery";
+      } else {
+        why = String(todayRow.prescription || "").split(/(?<=\.)\s+/)[0].replace(/\.$/, "");
+      }
+    }
+    return why ? [sentence(`${session}: ${lower1(why)}`)] : [sentence(session)];
   })();
   // Sits above the workout card: a short briefing before the workout itself.
   const intro = introLines.length > 0 && /*#__PURE__*/React.createElement("div", {
