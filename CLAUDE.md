@@ -16,7 +16,7 @@
 ## Backend
 - Google Apps Script web app at cfg.url with cfg.token. Source of truth: `apps-script/Code.gs` in this repo (bound to the "Toast Performance System Log" Sheet). The user pastes it into Extensions ▸ Apps Script and redeploys (Manage deployments ▸ edit ▸ New version) — laptop only. Not served by the app; editing it costs no Netlify credits.
 - Secrets live in Script Properties (TOKEN, ANTHROPIC_API_KEY), never in the code — this repo is public. Missing TOKEN = every request refused.
-- GET via `tab` query param: no tab/date = strength log, tab=recap, tab=nutrition&date=X (single day), tab=nutrition alone (full history), tab=weight, tab=workouts. GET action=recommend|estimate|build calls Claude.
+- GET via `tab` query param: no tab/date = strength log, tab=recap, tab=nutrition&date=X (single day), tab=nutrition alone (full history), tab=weight, tab=workouts. GET action=recommend|estimate|build calls Claude. GET action=adjust (today, msg, history) asks Claude (ADJUST_MODEL, reads Plan rows, rules doc, last 14 days of lifts/runs) to propose Plan changes without writing; POST {token, applyPlan:{today, changes}} upserts Plan rows by date.
 - POST with JSON body: {token, session} | {token, meal} | {token, weight} | {token, deleteMeal} | {token, saveWorkout|renameWorkout|deleteWorkout}.
 - Nutrition tab has a meal_type column (added Nov 2026; earlier rows are blank → show as Lunch).
 - Recommend matches history by normalized movement name (case/plural/"dumbbell"→db etc.) and, when an exercise has <2 dated sessions, adds up to 2 similar movements as a guide.
@@ -64,6 +64,7 @@ Live-site deploys are paused until credits reset (14 left in Nov; one deploy = 1
 - [ ] Today dashboard (new home screen): "Today's briefing" (2-3 lines above the card: hard/easy day + what's going up, general plan note, morning email's top tip), today's planned session from the Plan tab with each movement's change vs last time on its own row, LOAD THIS WORKOUT fills Workouts with the plan's weights (Recommend fills any the plan leaves open), tomorrow, this week (status per day + sessions / run miles / calories / weight), and Progress (best recent set vs ~10 weeks ago, estimated-1RM).
 - [ ] Menu bar stays pinned at the top while scrolling.
 - [ ] Overall session rating (1-5) and session notes removed from the Workouts tab; new sessions save no rating.
+- [ ] Plan chat on the Today screen ("Adjust my plan"): say what changed (sore, ran instead, short on time); the coach proposes changes to today and the next 6 days; APPLY saves them to the Plan tab (updated_by app-chat) so the Today card, week list and morning email all follow. Needs backend script Version 22 (action=adjust + applyPlan). Demo mode gives a canned sample reply.
 - [ ] Demo mode for previews: open the app with ?demo=1 to see the Today screen with sample data (shows a sample midweek day, never reads or writes the Sheet).
 - [ ] Workout picker from the Sheet's Workouts tab + Rename / Remove / Save Workout in the app; phone-only presets (e.g. "[OS] Day B - Trap bar") copied into the Sheet on first load.
 - Merge-day checks: credits show reset in Netlify Usage -> merge PR #3 -> on the phone: picker lists the Sheet workouts, Day B appears in the Workouts tab, and a saved session shows up in the Strength tab within seconds.

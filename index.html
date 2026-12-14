@@ -1268,6 +1268,78 @@ async function chatBuildRemote(cfg, msg, current) {
   };
 }
 
+// ---------- plan chat (Today screen) ----------
+// Ask the coach to adjust the plan. Returns {reply, changes}; nothing is saved until Apply.
+async function chatAdjustRemote(cfg, msg, history, todayIso) {
+  const url = `${cfg.url}${cfg.url.includes("?") ? "&" : "?"}action=adjust&token=${encodeURIComponent(cfg.token || "")}&today=${todayIso}&msg=${encodeURIComponent(msg)}&history=${encodeURIComponent(JSON.stringify(history))}`;
+  const d = await (await fetch(url, {
+    method: "GET"
+  })).json();
+  if (d && d.ok && !("reply" in d)) throw new Error("Your Sheet's script needs the update for this chat first.");
+  if (!d || !d.ok) throw new Error(d && d.error || "Couldn't reach your coach.");
+  return {
+    reply: d.reply || "",
+    changes: Array.isArray(d.changes) ? d.changes : []
+  };
+}
+// Demo mode: a canned proposal built from the sample plan, so the flow can be tried without the Sheet.
+function demoAdjust(msg, planRows, todayIso) {
+  const rows = Array.isArray(planRows) ? planRows : [];
+  const find = iso => rows.find(r => isoDate(r.date) === iso) || null;
+  const t = find(todayIso);
+  const dow = iso => new Date(iso + "T00:00:00").toLocaleDateString(undefined, {
+    weekday: "short"
+  });
+  if (!t) return {
+    reply: "(Demo reply) There's nothing planned today in the sample plan, so nothing to change.",
+    changes: []
+  };
+  if (/\b(ran|run|running|jog)\b/i.test(msg)) {
+    let free = null;
+    for (let i = 1; i <= 6 && !free; i++) {
+      const iso = addDaysIso(todayIso, i);
+      const r = find(iso);
+      const nextHard = String((find(addDaysIso(iso, 1)) || {}).day_type || "").toUpperCase() === "HARD";
+      if ((!r || String(r.day_type || "").toUpperCase() !== "HARD") && !nextHard) free = iso;
+    }
+    const changes = [{
+      date: todayIso,
+      session: "Easy run",
+      day_type: "EASY",
+      prescription: "Easy run (logged)",
+      status: "swapped",
+      note: `Ran instead of ${t.session}`,
+      before: t
+    }];
+    if (free) changes.push({
+      date: free,
+      session: t.session,
+      day_type: t.day_type || "HARD",
+      prescription: t.prescription || "",
+      status: "planned",
+      note: `Moved from ${dow(todayIso)}`,
+      before: find(free)
+    });
+    return {
+      reply: `(Demo reply) Nice, the run counts. ${t.session} moves to ${free ? dow(free) : "later this week"} so strength still gets done without stacking hard days.`,
+      changes
+    };
+  }
+  const lighter = String(t.prescription || "").replace(/@ (\d+)(?!\s*s\b)/g, (m, w) => "@ " + Math.max(5, Math.round(+w * 0.85 / 5) * 5));
+  return {
+    reply: `(Demo reply) Got it. I kept ${t.session} today but dropped the loads about 15% so you can move well without digging a deeper hole. Back to normal next session.`,
+    changes: [{
+      date: todayIso,
+      session: t.session + " (lighter)",
+      day_type: t.day_type || "HARD",
+      prescription: lighter,
+      status: "planned",
+      note: "Loads down ~15% for soreness",
+      before: t
+    }]
+  };
+}
+
 // ---------- export helpers ----------
 function downloadFile(filename, text, mime) {
   try {
@@ -4122,6 +4194,112 @@ function App() {
   const [runRows, setRunRows] = useState(DEMO ? DEMO_DATA.runs : []);
   const [todayLoading, setTodayLoading] = useState(false);
   const [planUnavailable, setPlanUnavailable] = useState(false);
+  // Plan chat: tell the coach what changed; it proposes plan edits; Apply saves them to the Plan tab.
+  const [planChat, setPlanChat] = useState([]); // {role:'user'|'coach', text, changes?, status?: 'proposed'|'applied'|'discarded'}
+  const [planChatInput, setPlanChatInput] = useState("");
+  const [planChatBusy, setPlanChatBusy] = useState(false);
+  const [planApplyBusy, setPlanApplyBusy] = useState(false);
+  const planChatHistory = msgs => msgs.filter(m => m.text).map(m => ({
+    role: m.role,
+    text: m.text + (m.changes && m.changes.length ? ` [Proposed: ${m.changes.map(c => `${c.date} ${c.session}`).join("; ")} (${m.status || "proposed"})]` : "")
+  }));
+  const sendPlanChat = async () => {
+    const msg = planChatInput.trim();
+    if (!msg || planChatBusy) return;
+    if (!DEMO && !cfg.url) {
+      flash("Connect your Sheet in Settings first.");
+      return;
+    }
+    const history = planChatHistory(planChat);
+    // A new message replaces any proposal still waiting for a decision.
+    const next = [...planChat.map(m => m.status === "proposed" ? {
+      ...m,
+      status: "discarded"
+    } : m), {
+      role: "user",
+      text: msg
+    }];
+    setPlanChat(next);
+    setPlanChatInput("");
+    setPlanChatBusy(true);
+    try {
+      const out = DEMO ? await new Promise(r => setTimeout(() => r(demoAdjust(msg, planRows, today())), 900)) : await chatAdjustRemote(cfg, msg, history, today());
+      setPlanChat(cur => [...cur, {
+        role: "coach",
+        text: out.reply || (out.changes.length ? "Here's what I'd change." : "No changes needed."),
+        changes: out.changes,
+        status: out.changes.length ? "proposed" : undefined
+      }]);
+    } catch (e) {
+      setPlanChat(cur => [...cur, {
+        role: "coach",
+        text: String(e && e.message || "Something went wrong. Try again."),
+        error: true
+      }]);
+    } finally {
+      setPlanChatBusy(false);
+    }
+  };
+  const mergePlanChanges = changes => {
+    const keep = ["date", "session", "day_type", "prescription", "status", "note"];
+    setPlanRowsState(cur => {
+      const list = Array.isArray(cur) ? [...cur] : [];
+      changes.forEach(c => {
+        const row = {
+          weekday: c.weekday || "",
+          updated_by: "app-chat"
+        };
+        keep.forEach(k => row[k] = c[k] || "");
+        const i = list.findIndex(r => isoDate(r.date) === c.date);
+        if (i >= 0) list[i] = {
+          ...list[i],
+          ...row
+        };else list.push(row);
+      });
+      if (!DEMO) LS.set("toast:plan", list);
+      return list;
+    });
+  };
+  const applyPlanChat = async idx => {
+    const m = planChat[idx];
+    if (!m || !m.changes || planApplyBusy) return;
+    setPlanApplyBusy(true);
+    const ok = DEMO ? true : await postWorkoutChange(cfg, {
+      applyPlan: {
+        today: today(),
+        changes: m.changes.map(({
+          date,
+          session,
+          day_type,
+          prescription,
+          status,
+          note
+        }) => ({
+          date,
+          session,
+          day_type,
+          prescription,
+          status,
+          note
+        }))
+      }
+    });
+    setPlanApplyBusy(false);
+    if (!ok) {
+      flash("Couldn't save to your Sheet. Try again.");
+      return;
+    }
+    mergePlanChanges(m.changes);
+    setPlanChat(cur => cur.map((x, i) => i === idx ? {
+      ...x,
+      status: "applied"
+    } : x));
+    flash(DEMO ? "Applied (demo only, not saved)." : "Plan updated.");
+  };
+  const discardPlanChat = idx => setPlanChat(cur => cur.map((x, i) => i === idx ? {
+    ...x,
+    status: "discarded"
+  } : x));
   const loadToday = async () => {
     if (!cfg.url || DEMO) return;
     setTodayLoading(true);
@@ -4674,12 +4852,90 @@ function App() {
   })), /*#__PURE__*/React.createElement("div", {
     className: "text-[11px] text-white/30 mt-2"
   }, "Compares your best recent set with where you started, counting both weight and reps."));
+  // ----- Plan chat card -----
+  const shortDay = iso => dayLabel(iso, {
+    weekday: "short",
+    month: "short",
+    day: "numeric"
+  });
+  const changeRow = (c, k) => {
+    const b = c.before;
+    const sameSession = b && String(b.session) === String(c.session);
+    return /*#__PURE__*/React.createElement("div", {
+      key: k,
+      className: "py-2 border-b border-white/5 last:border-b-0"
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "text-[11px] font-semibold text-white/45"
+    }, shortDay(c.date)), /*#__PURE__*/React.createElement("div", {
+      className: "text-[14px] text-white font-semibold leading-snug"
+    }, b && !sameSession && /*#__PURE__*/React.createElement("span", {
+      className: "text-white/40 line-through font-normal mr-1.5"
+    }, b.session), sameSession ? c.session : (b ? "→ " : "") + c.session, c.status && c.status !== "planned" && /*#__PURE__*/React.createElement("span", {
+      className: "ml-1.5 text-[11px] font-normal text-[#e0b877]"
+    }, c.status)), c.prescription && /*#__PURE__*/React.createElement("div", {
+      className: "text-[12px] text-white/55 mt-0.5 leading-relaxed"
+    }, c.prescription), c.note && /*#__PURE__*/React.createElement("div", {
+      className: "text-[12px] text-[#A66CFF] mt-0.5"
+    }, c.note));
+  };
+  const chatBubble = (m, i) => {
+    if (m.role === "user") return /*#__PURE__*/React.createElement("div", {
+      key: i,
+      className: "flex justify-end"
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "max-w-[85%] bg-[#A66CFF]/20 text-white text-[14px] rounded-2xl rounded-br-md px-3 py-2 leading-snug"
+    }, m.text));
+    const proposal = m.changes && m.changes.length > 0 && /*#__PURE__*/React.createElement("div", {
+      className: "mt-2 bg-[#141414] rounded-xl px-3 py-1 " + (m.status === "discarded" ? "opacity-40" : "")
+    }, m.changes.map(changeRow), m.status === "proposed" && /*#__PURE__*/React.createElement("div", {
+      className: "flex gap-2 py-2.5"
+    }, /*#__PURE__*/React.createElement("button", {
+      onClick: () => applyPlanChat(i),
+      disabled: planApplyBusy,
+      className: "bebas flex-1 bg-[#A66CFF] text-[#141414] rounded-xl py-2.5 text-[16px] tracking-[0.05em] disabled:opacity-50"
+    }, planApplyBusy ? "SAVING…" : "APPLY"), /*#__PURE__*/React.createElement("button", {
+      onClick: () => discardPlanChat(i),
+      className: "bebas px-4 border border-white/15 text-white/70 rounded-xl py-2.5 text-[16px] tracking-[0.05em]"
+    }, "DISCARD")), m.status === "applied" && /*#__PURE__*/React.createElement("div", {
+      className: "text-[12px] text-[#7ED9A8] font-semibold py-2"
+    }, "✓ Applied to your plan"), m.status === "discarded" && /*#__PURE__*/React.createElement("div", {
+      className: "text-[12px] text-white/50 py-2"
+    }, "Not applied"));
+    return /*#__PURE__*/React.createElement("div", {
+      key: i
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "max-w-[92%] text-[14px] leading-snug " + (m.error ? "text-[#FF6FA5]" : "text-white/85")
+    }, m.text), proposal);
+  };
+  const planChatCard = /*#__PURE__*/React.createElement("div", {
+    className: card
+  }, /*#__PURE__*/React.createElement("span", {
+    className: eyebrow
+  }, "Adjust my plan"), planChat.length === 0 && /*#__PURE__*/React.createElement("div", {
+    className: "text-[13px] text-white/50 mt-1.5 leading-snug"
+  }, "Sore, short on time, or did something else today? Tell your coach and it will reshuffle today and the rest of the week."), planChat.length > 0 && /*#__PURE__*/React.createElement("div", {
+    className: "space-y-3 mt-3"
+  }, ...planChat.map(chatBubble)), planChatBusy && /*#__PURE__*/React.createElement("div", {
+    className: "text-[13px] text-white/50 mt-3"
+  }, "Thinking… this can take up to 30 seconds."), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2 mt-3 items-end"
+  }, /*#__PURE__*/React.createElement("textarea", {
+    value: planChatInput,
+    onChange: e => setPlanChatInput(e.target.value),
+    rows: 2,
+    placeholder: "e.g. My glutes are sore from yesterday",
+    className: "flex-1 bg-[#141414] border border-white/10 rounded-xl px-3 py-2 text-white placeholder-white/30 resize-none focus:outline-none focus:border-[#A66CFF]/60"
+  }), /*#__PURE__*/React.createElement("button", {
+    onClick: sendPlanChat,
+    disabled: planChatBusy || !planChatInput.trim(),
+    className: "bebas bg-[#A66CFF] text-[#141414] rounded-xl px-4 py-2.5 text-[16px] tracking-[0.05em] disabled:opacity-40"
+  }, "SEND")));
   const todayNotice = DEMO ? "" : !cfg.url ? "Connect your Sheet in Settings to see your plan here." : planUnavailable && !planList.length ? "Your Sheet's script needs a small update before your plan can show here." : "";
   const todayView = /*#__PURE__*/React.createElement("div", null, todayNotice ? /*#__PURE__*/React.createElement("div", {
     className: card + " text-[14px] text-white/60"
   }, todayNotice) : /*#__PURE__*/React.createElement(React.Fragment, null, DEMO && /*#__PURE__*/React.createElement("div", {
     className: "mb-4 rounded-xl border border-[#e0b877]/40 bg-[#e0b877]/10 px-3.5 py-2.5 text-[12px] text-[#e0b877]"
-  }, "Demo mode: sample data to preview this screen. Nothing here is your real log, and nothing is saved to your Sheet."), intro, todayCard, tomorrowCard, weekCard, progressCard, todayLoading && /*#__PURE__*/React.createElement("div", {
+  }, "Demo mode: sample data to preview this screen. Nothing here is your real log, and nothing is saved to your Sheet."), intro, planChatCard, todayCard, tomorrowCard, weekCard, progressCard, todayLoading && /*#__PURE__*/React.createElement("div", {
     className: "text-[11px] text-white/30 text-center"
   }, "Updating…")));
   const syncNotice = cfg.url && pendingCount > 0 && /*#__PURE__*/React.createElement("button", {

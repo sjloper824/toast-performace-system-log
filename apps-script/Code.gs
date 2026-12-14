@@ -4,7 +4,10 @@
  * WHAT THIS DOES
  *  - doPost: receives strength sessions, meals, weights and workout edits from the app.
  *  - doGet:  returns tabs (Strength, Runs, Weight, Nutrition, Workouts, recap) as JSON,
- *            and runs the Claude actions (recommend, estimate, build).
+ *            and runs the Claude actions (recommend, estimate, build, adjust).
+ *  - adjust + applyPlan: the Today screen's chat. adjust asks Claude to propose
+ *    changes to this week's Plan rows (nothing is written); applyPlan saves the
+ *    changes Stephen taps Apply on.
  *  - importRuns: reads HealthFit's run CSVs from a Google Drive folder, digests each
  *    into summary + interval + split rows, and writes them to a "Runs" tab in this
  *    same workbook. Runs on an hourly trigger and skips files it has already imported.
@@ -55,6 +58,11 @@ const RECAP_FOLDER_ID = '1RkVNs0gFMt11C0UqRoVBZXcykWF5u8-V';
 
 // ----- Workout recommendations (Claude) -----
 const RECOMMEND_MODEL = 'claude-haiku-4-5-20251001'; // fast + cheap; 'claude-sonnet-5' is smarter but ~20s (too slow for the app)
+// The plan-adjust chat reasons over the week's rules, so it uses the stronger model.
+// Effort 'low' keeps replies around 10-30 s; 'medium' thinks harder but is slower.
+const ADJUST_MODEL = 'claude-opus-5-5';
+const ADJUST_EFFORT = 'low';
+const PLAN_DOC_ID = '10p-HkVT-0r9e82ImFpsT5VGg8GAYiEkJJr5LDeeRTuE'; // "Toast Current Training Plan" (rules)
 
 // ----- Nutrition + Weight config -----
 const NUTRITION_SHEET_NAME = 'Nutrition';
@@ -88,6 +96,7 @@ function doPost(e) {
     if (body.saveWorkout) { return saveWorkout(body.saveWorkout); }
     if (body.renameWorkout) { return renameWorkout(body.renameWorkout); }
     if (body.deleteWorkout) { return deleteWorkout(body.deleteWorkout.id); }
+    if (body.applyPlan) { return applyPlan(body.applyPlan); }
     const ss = SpreadsheetApp.openById(SHEET_ID);
     let sh = ss.getSheetByName(SHEET_NAME);
     if (!sh) sh = ss.insertSheet(SHEET_NAME);
@@ -123,6 +132,7 @@ function doGet(e) {
   if (action === 'recommend') { return recommend(e); }
   if (action === 'estimate') { return estimateMeal(e); }
   if (action === 'build') { return buildWorkout(e); }
+  if (action === 'adjust') { return adjustPlan(e); }
   const p = (e && e.parameter && e.parameter.tab) || '';
   if (p === 'recap') { return getRecap(); }
   if (p === 'nutrition') { return getMeals(e); }
@@ -394,6 +404,217 @@ function buildWorkout(e) {
     var parsed = JSON.parse(mm[0]);
     return json({ ok: true, reply: parsed.reply || '', workout: parsed.workout || null });
   } catch (err) { return json({ ok: false, error: String(err) }); }
+}
+
+// =====================================================================
+//  PLAN CHAT (Today screen)
+// =====================================================================
+function isoOk_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
+function isoAdd_(iso, n) {
+  var d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd');
+}
+function weekdayOf_(iso) { return Utilities.formatDate(new Date(iso + 'T12:00:00Z'), 'UTC', 'EEE'); }
+function cellIso_(v, tz) {
+  if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  return String(v || '').slice(0, 10);
+}
+function planSheet_() {
+  var ss = SpreadsheetApp.openById(SHEET_ID);
+  var sh = ss.getSheetByName(PLAN_SHEET_NAME);
+  if (!sh) sh = ss.insertSheet(PLAN_SHEET_NAME);
+  if (sh.getLastRow() === 0) sh.appendRow(PLAN_HEADER);
+  return { ss: ss, sh: sh, tz: ss.getSpreadsheetTimeZone() };
+}
+// The rules doc as plain text, cached for 6 hours. Empty if it can't be read.
+function planRulesText_() {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('plan_rules');
+  if (hit) return hit;
+  try {
+    var r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + PLAN_DOC_ID + '/export?mimeType=text/plain', {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+    });
+    if (r.getResponseCode() !== 200) return '';
+    var t = r.getContentText().replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').slice(0, 12000);
+    cache.put('plan_rules', t, 21600);
+    return t;
+  } catch (err) { return ''; }
+}
+// Recent strength sessions as short lines: date, session, then each movement's top set.
+function recentStrengthText_(fromIso, ss) {
+  var sh = ss.getSheetByName(SHEET_NAME);
+  if (!sh || sh.getLastRow() < 2) return '';
+  var tz = ss.getSpreadsheetTimeZone();
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, HEADER.length).getValues();
+  var bySess = {};
+  vals.forEach(function (r) {
+    var d = cellIso_(r[1], tz);
+    if (!d || d < fromIso) return;
+    var key = String(r[0]) || d;
+    var g = bySess[key] = bySess[key] || { date: d, session: String(r[2] || ''), ex: {}, order: [] };
+    var name = String(r[3] || '').trim();
+    if (!name) return;
+    if (!g.ex[name]) { g.ex[name] = { top: null, n: 0 }; g.order.push(name); }
+    var x = g.ex[name];
+    x.n++;
+    var w = parseFloat(r[6]), reps = String(r[7] || '');
+    if (name.indexOf('WOD — ') === 0) { x.top = String(r[8] || r[7] || ''); return; }
+    if (!x.top || (!isNaN(w) && w > (x.w || 0))) { x.top = (isNaN(w) ? (r[6] || 'BW') : w) + 'x' + reps; x.w = isNaN(w) ? 0 : w; }
+  });
+  return Object.keys(bySess).map(function (k) { return bySess[k]; })
+    .sort(function (a, b) { return a.date < b.date ? -1 : 1; })
+    .map(function (g) {
+      return g.date + ' ' + g.session + ': ' + g.order.map(function (n) { return n + ' ' + g.ex[n].n + ' sets, top ' + g.ex[n].top; }).join('; ');
+    }).join('\n');
+}
+function recentRunsText_(fromIso, ss) {
+  var sh = ss.getSheetByName(RUN_SHEET_NAME);
+  if (!sh || sh.getLastRow() < 2) return '';
+  var tz = ss.getSpreadsheetTimeZone();
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, RUN_HEADER.length).getValues();
+  var seen = {};
+  return vals.filter(function (r) { return String(r[3]) === 'summary' && cellIso_(r[1], tz) >= fromIso; })
+    .map(function (r) { return cellIso_(r[1], tz) + ' run ' + r[6] + ' in ' + r[7] + ' (' + r[8] + '/mi), avg HR ' + (r[9] || '?'); })
+    .filter(function (l) { if (seen[l]) return false; seen[l] = 1; return true; })
+    .sort().join('\n');
+}
+// Call Claude and return the parsed JSON object it wrote. Tries structured output first;
+// if the API rejects that request shape, retries once as a plain request.
+function claudeJson_(system, user, schema, maxTokens) {
+  var key = apiKey_();
+  if (!key) throw new Error(NO_KEY_MSG);
+  var base = { model: ADJUST_MODEL, max_tokens: maxTokens, system: system, messages: [{ role: 'user', content: user }] };
+  var rich = JSON.parse(JSON.stringify(base));
+  rich.output_config = { effort: ADJUST_EFFORT, format: { type: 'json_schema', schema: schema } };
+  rich.fallbacks = 'default'; // if a safety check declines, the API re-runs it on a fallback model
+  var call = function (payload, beta) {
+    var headers = { 'x-api-key': key, 'anthropic-version': '2023-06-01' };
+    if (beta) headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+    return UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+      method: 'post', contentType: 'application/json', headers: headers,
+      payload: JSON.stringify(payload), muteHttpExceptions: true
+    });
+  };
+  var resp = call(rich, true);
+  if (resp.getResponseCode() === 400) {
+    base.output_config = { effort: ADJUST_EFFORT };
+    resp = call(base, false);
+  }
+  if (resp.getResponseCode() !== 200) throw new Error('Claude API ' + resp.getResponseCode() + ': ' + resp.getContentText().slice(0, 200));
+  var data = JSON.parse(resp.getContentText());
+  if (data.stop_reason === 'refusal') throw new Error('Claude declined that one. Try rewording it.');
+  var text = '';
+  (data.content || []).forEach(function (b) { if (b && b.type === 'text' && b.text) text += b.text; });
+  var m = text.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('No JSON (stop=' + (data.stop_reason || '?') + ')');
+  return JSON.parse(m[0]);
+}
+
+const PLAN_CHANGE_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['reply', 'changes'],
+  properties: {
+    reply: { type: 'string' },
+    changes: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['date', 'session', 'day_type', 'prescription', 'status', 'note'],
+        properties: {
+          date: { type: 'string' }, session: { type: 'string' }, day_type: { type: 'string', enum: ['HARD', 'EASY'] },
+          prescription: { type: 'string' }, status: { type: 'string', enum: ['planned', 'done', 'moved', 'missed', 'swapped'] },
+          note: { type: 'string' }
+        }
+      }
+    }
+  }
+};
+
+// Chat about the plan. Proposes changes; writes nothing (the app sends applyPlan when he taps Apply).
+// GET ?action=adjust&token=...&today=YYYY-MM-DD&msg=<text>&history=<JSON [{role:'user'|'coach', text}]>
+function adjustPlan(e) {
+  try {
+    var msg = String((e.parameter && e.parameter.msg) || '').trim();
+    if (!msg) return json({ ok: false, error: 'No message.' });
+    var todayIso = String(e.parameter.today || '');
+    var P = planSheet_();
+    if (!isoOk_(todayIso)) todayIso = Utilities.formatDate(new Date(), P.tz, 'yyyy-MM-dd');
+    var lastIso = isoAdd_(todayIso, 6);
+    var history = [];
+    try { history = JSON.parse(e.parameter.history || '[]'); } catch (x) { history = []; }
+
+    var rows = [];
+    if (P.sh.getLastRow() >= 2) {
+      rows = P.sh.getRange(2, 1, P.sh.getLastRow() - 1, PLAN_HEADER.length).getValues().map(function (r) {
+        return { date: cellIso_(r[0], P.tz), session: String(r[2] || ''), day_type: String(r[3] || ''), prescription: String(r[4] || ''), status: String(r[5] || ''), note: String(r[6] || '') };
+      }).filter(function (r) { return r.date >= isoAdd_(todayIso, -14) && r.date <= isoAdd_(todayIso, 13); })
+        .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    }
+    var planText = rows.map(function (r) {
+      return r.date + ' ' + weekdayOf_(r.date) + ' | ' + r.session + ' | ' + r.day_type + ' | ' + (r.prescription || '-') + ' | status ' + (r.status || 'planned') + (r.note ? ' | note: ' + r.note : '');
+    }).join('\n') || '(no rows)';
+    var from = isoAdd_(todayIso, -14);
+
+    var system = 'You are the strength and conditioning coach for Stephen "Toast" Loper, a hybrid athlete (Australian Rules footballer, runner, lifter) in his off-season, on a mild cut, with a knee that dislikes cutting and lateral work. '
+      + 'He is chatting from his training app. He tells you how he feels or what changed (sore, tired, short on time, did something else today), and you adjust today and the rest of the next 7 days of his plan. '
+      + 'Follow the rules document below (weekly rhythm, session definitions, constraints, reflow rules). Use his recent logs to set realistic weights. '
+      + 'Changes he will see: give "changes" only for dates that should change, each a full replacement of that day\'s row. Dates must be between ' + todayIso + ' and ' + lastIso + ', except you may update the status and note of a past day in the plan if he tells you what happened on it. '
+      + 'Write prescriptions in the same style as the plan: movements separated by "; ", supersets joined by " + ", "NxR @ weight" in lb, ending with "All lb." when there are weights. Keep a session\'s existing movements unless there is a reason to change them. '
+      + 'A day he did something else on: set session and prescription to what he did, status "swapped", and say in the note what it replaced. A session you move: status "planned" on its new date and a note saying where it came from; the day it left gets what replaces it. '
+      + 'The "note" explains the change in a few plain words; it is shown to him on that day. '
+      + 'If he only asks a question, answer it and return no changes. If you need one detail before changing anything, ask it and return no changes. '
+      + 'In "reply", talk like a coach in 1 to 3 short sentences: what you changed and why. Never use em dashes.';
+    var user = 'Today is ' + todayIso + ' (' + weekdayOf_(todayIso) + ').\n\n'
+      + 'RULES DOCUMENT:\n' + (planRulesText_() || '(unavailable; use sensible defaults: never three HARD days in a row, 48h between Day B and CrossFit, 2 days between CrossFit and Day A)') + '\n\n'
+      + 'PLAN (date weekday | session | day_type | prescription | status | note):\n' + planText + '\n\n'
+      + 'LIFTING LOG since ' + from + ':\n' + (recentStrengthText_(from, P.ss) || '(none)') + '\n\n'
+      + 'RUNS since ' + from + ':\n' + (recentRunsText_(from, P.ss) || '(none)') + '\n\n'
+      + (history.length ? 'EARLIER IN THIS CHAT:\n' + history.slice(-8).map(function (h) { return (h.role === 'user' ? 'Stephen: ' : 'You: ') + String(h.text || '').slice(0, 1500); }).join('\n') + '\n\n' : '')
+      + 'Stephen says: ' + msg;
+    var out = claudeJson_(system, user, PLAN_CHANGE_SCHEMA, 8000);
+    var changes = (out.changes || []).filter(function (c) { return c && isoOk_(c.date); });
+    // Attach each changed day's current row so the app can show before -> after.
+    var byDate = {};
+    rows.forEach(function (r) { byDate[r.date] = r; });
+    changes.forEach(function (c) { c.weekday = weekdayOf_(c.date); c.before = byDate[c.date] || null; });
+    changes.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    return json({ ok: true, reply: String(out.reply || ''), changes: changes });
+  } catch (err) { return json({ ok: false, error: String(err.message || err) }); }
+}
+
+// Save the plan changes he approved: upsert one Plan row per date.
+// POST {token, applyPlan: {today, changes:[{date, session, day_type, prescription, status, note}]}}
+function applyPlan(a) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var P = planSheet_();
+    var todayIso = isoOk_(a.today) ? a.today : Utilities.formatDate(new Date(), P.tz, 'yyyy-MM-dd');
+    var minIso = isoAdd_(todayIso, -14), maxIso = isoAdd_(todayIso, 13);
+    var stamp = Utilities.formatDate(new Date(), P.tz, 'yyyy-MM-dd');
+    var n = P.sh.getLastRow() - 1;
+    var dates = n > 0 ? P.sh.getRange(2, 1, n, 1).getValues().map(function (r) { return cellIso_(r[0], P.tz); }) : [];
+    var saved = [];
+    (a.changes || []).forEach(function (c) {
+      if (!c || !isoOk_(c.date) || c.date < minIso || c.date > maxIso) return;
+      var row = [c.date, weekdayOf_(c.date), String(c.session || ''), String(c.day_type || ''), String(c.prescription || ''),
+        String(c.status || 'planned'), String(c.note || ''), 'app-chat', stamp];
+      var i = dates.indexOf(c.date);
+      if (i >= 0) {
+        P.sh.getRange(i + 2, 1, 1, PLAN_HEADER.length).setValues([row]);
+      } else {
+        P.sh.appendRow(row);
+        dates.push(c.date);
+      }
+      saved.push(c.date);
+    });
+    return json({ ok: true, saved: saved });
+  } catch (err) {
+    return json({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ----- movement-name matching for recommendations -----
