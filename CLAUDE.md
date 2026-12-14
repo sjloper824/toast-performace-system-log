@@ -58,16 +58,9 @@ Weight/reps inputs should default to a numeric keypad (inputMode=decimal/numeric
 - GitHub auth: fine-grained PAT scoped to this repo only, Contents: Read/write.
 - Keep styling consistent with the dark theme tokens and "bebas" header class across the app.
 
-## RELEASE QUEUE -- waiting for Netlify credits (next reset Dec 1, 2026)
-Live-site deploys are paused until credits reset (14 left in Nov; one deploy = 15). Everything below is stacked on branch `claude/nice-planck-4qwzq5` in PR #3 (https://github.com/sjloper824/toast-performace-system-log/pull/3) and goes live with ONE merge.
-- [ ] Strength sync fix: upload starts before the form resets (save-crash on self-made workouts), auto-retry of unsynced sessions, re-entry dedupe, "waiting to sync · Sync now" notice.
-- [ ] Today dashboard (new home screen, no briefing text by Steve's request): today's planned session from the Plan tab with each movement's change vs last time on its own row, LOAD THIS WORKOUT fills Workouts with the plan's weights (Recommend fills any the plan leaves open), tomorrow, this week (status per day + sessions / run miles / calories / weight), and Progress (best recent set vs ~10 weeks ago, estimated-1RM).
-- [ ] Menu bar stays pinned at the top while scrolling.
-- [ ] Overall session rating (1-5) and session notes removed from the Workouts tab; new sessions save no rating.
-- [ ] Plan chat on the Today screen ("Adjust my plan", just the title + a one-line box above the Today card): say what changed (sore, ran instead, short on time); the coach proposes changes to today and the next 6 days; APPLY saves them to the Plan tab (updated_by app-chat) so the Today card, week list and morning email all follow. Needs backend script Version 22 (action=adjust + applyPlan). Demo mode gives a canned sample reply.
-- [ ] Demo mode for previews: open the app with ?demo=1 to see the Today screen with sample data (shows a sample midweek day, never reads or writes the Sheet).
-- [ ] Workout picker from the Sheet's Workouts tab + Rename / Remove / Save Workout in the app; phone-only presets (e.g. "[OS] Day B - Trap bar") copied into the Sheet on first load.
-- Merge-day checks: credits show reset in Netlify Usage -> merge PR #3 -> on the phone: picker lists the Sheet workouts, Day B appears in the Workouts tab, and a saved session shows up in the Strength tab within seconds.
-- Add new app changes to this same branch/PR and to this list; don't merge to main before Dec 1.
-Already live (no deploy needed): backend script Version 21 (adds tab=plan for the Today screen), Version 20 (Recommend name matching + similar movements, meal_type saving, Workouts endpoints, secrets in Script Properties), Sheet exercise-name cleanup, Workouts tab, Nutrition meal_type column.
+## RELEASES
+- Dec 14, 2026: PR #3 merged live (one deploy, 15 credits): strength sync fix + auto-retry; Today dashboard (home screen, no briefing text); "Adjust my plan" chat (needs script Version 22, live); pinned menu; session rating/notes removed; ?demo=1 demo mode; workout picker from the Sheet's Workouts tab (Day A updated, Day B + "Day B - Hotel (DB only)" added Dec 14).
+- Merge-day checks (pending, on Steve's phone): picker lists the Sheet workouts incl. Day B, a saved session shows up in the Strength tab within seconds, the chat works on the live site.
+- New app changes: start a fresh branch + PR, batch them, preview, merge once after Steve says go.
+Also live (no deploy needed): backend script Version 22 (plan chat: action=adjust + applyPlan), Version 21 (adds tab=plan for the Today screen), Version 20 (Recommend name matching + similar movements, meal_type saving, Workouts endpoints, secrets in Script Properties), Sheet exercise-name cleanup, Workouts tab, Nutrition meal_type column.
 Backlog (no deploy needed, not started): stop the run importer filling Script Properties (it makes the settings page read-only); remove the duplicate Oct 1 run rows in Runs.
