@@ -4726,36 +4726,6 @@ function App() {
   })).sort((a, b) => a.date < b.date ? 1 : -1);
   const runTxt = r => `${r.dist}${r.hr ? ` at avg HR ${r.hr}` : ""}`;
   const isHardRow = r => !!r && String(r.day_type || "").toUpperCase() === "HARD";
-  // One sentence: what today is and why. The plan's own note is the "why" when there is one.
-  const introLines = (() => {
-    if (!todayRow) return [];
-    const session = String(todayRow.session || "");
-    const sentence = t => /[.!?]$/.test(t) ? t : t + ".";
-    const lower1 = t => t.charAt(0).toLowerCase() + t.slice(1);
-    let why = String(todayRow.note || "").trim();
-    if (!why) {
-      if (todayIsLift) {
-        const ups = upsFor(todayRow, todayParsed, todayIso);
-        why = ups.length ? `pushing ${listJoin(ups.slice(0, 2)).replace(/ \(\+(\S+) lb\)/g, " up $1 lb")} while the rest holds` : "holding your weights and building clean, solid reps";
-      } else if (/\brun\b/i.test(session)) {
-        why = `${String(todayRow.prescription || "").split(",")[0] || "easy miles"}, kept easy to build your aerobic base`;
-      } else if (isRestRow(todayRow)) {
-        why = tomorrowRow ? `recovery before tomorrow's ${tomorrowRow.session}` : "recovery";
-      } else {
-        why = String(todayRow.prescription || "").split(/(?<=\.)\s+/)[0].replace(/\.$/, "");
-      }
-    }
-    return why ? [sentence(`${session}: ${lower1(why)}`)] : [sentence(session)];
-  })();
-  // Sits above the workout card: a short briefing before the workout itself.
-  const intro = introLines.length > 0 && /*#__PURE__*/React.createElement("div", {
-    className: "mb-4 px-1 space-y-1.5"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: eyebrow
-  }, "Today's briefing"), introLines.map((l, i) => /*#__PURE__*/React.createElement("div", {
-    key: i,
-    className: "leading-snug " + (i === 0 ? "text-[16px] text-white" : "text-[14px] text-white/60")
-  }, l)));
   const todayCard = /*#__PURE__*/React.createElement("div", {
     className: "bg-[#1f1f1f] border border-[#A66CFF]/50 rounded-2xl p-4 mb-4"
   }, /*#__PURE__*/React.createElement("div", {
@@ -4911,20 +4881,22 @@ function App() {
     className: card
   }, /*#__PURE__*/React.createElement("span", {
     className: eyebrow
-  }, "Adjust my plan"), planChat.length === 0 && /*#__PURE__*/React.createElement("div", {
-    className: "text-[13px] text-white/50 mt-1.5 leading-snug"
-  }, "Sore, short on time, or did something else today? Tell your coach and it will reshuffle today and the rest of the week."), planChat.length > 0 && /*#__PURE__*/React.createElement("div", {
+  }, "Adjust my plan"), planChat.length > 0 && /*#__PURE__*/React.createElement("div", {
     className: "space-y-3 mt-3"
   }, ...planChat.map(chatBubble)), planChatBusy && /*#__PURE__*/React.createElement("div", {
     className: "text-[13px] text-white/50 mt-3"
   }, "Thinking… this can take up to 30 seconds."), /*#__PURE__*/React.createElement("div", {
-    className: "flex gap-2 mt-3 items-end"
-  }, /*#__PURE__*/React.createElement("textarea", {
+    className: "flex gap-2 mt-3 items-center"
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "text",
     value: planChatInput,
     onChange: e => setPlanChatInput(e.target.value),
-    rows: 2,
-    placeholder: "e.g. My glutes are sore from yesterday",
-    className: "flex-1 bg-[#141414] border border-white/10 rounded-xl px-3 py-2 text-white placeholder-white/30 resize-none focus:outline-none focus:border-[#A66CFF]/60"
+    onKeyDown: e => {
+      if (e.key === "Enter") sendPlanChat();
+    },
+    enterKeyHint: "send",
+    placeholder: "e.g. glutes sore from yesterday",
+    className: "flex-1 min-w-0 bg-[#141414] border border-white/10 rounded-xl px-3 py-2.5 text-white placeholder-white/30 focus:outline-none focus:border-[#A66CFF]/60"
   }), /*#__PURE__*/React.createElement("button", {
     onClick: sendPlanChat,
     disabled: planChatBusy || !planChatInput.trim(),
@@ -4935,7 +4907,7 @@ function App() {
     className: card + " text-[14px] text-white/60"
   }, todayNotice) : /*#__PURE__*/React.createElement(React.Fragment, null, DEMO && /*#__PURE__*/React.createElement("div", {
     className: "mb-4 rounded-xl border border-[#e0b877]/40 bg-[#e0b877]/10 px-3.5 py-2.5 text-[12px] text-[#e0b877]"
-  }, "Demo mode: sample data to preview this screen. Nothing here is your real log, and nothing is saved to your Sheet."), intro, planChatCard, todayCard, tomorrowCard, weekCard, progressCard, todayLoading && /*#__PURE__*/React.createElement("div", {
+  }, "Demo mode: sample data to preview this screen. Nothing here is your real log, and nothing is saved to your Sheet."), planChatCard, todayCard, tomorrowCard, weekCard, progressCard, todayLoading && /*#__PURE__*/React.createElement("div", {
     className: "text-[11px] text-white/30 text-center"
   }, "Updating…")));
   const syncNotice = cfg.url && pendingCount > 0 && /*#__PURE__*/React.createElement("button", {
