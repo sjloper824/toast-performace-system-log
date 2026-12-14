@@ -62,9 +62,11 @@ Weight/reps inputs should default to a numeric keypad (inputMode=decimal/numeric
 Live-site deploys are paused until credits reset (14 left in Nov; one deploy = 15). Everything below is stacked on branch `claude/nice-planck-4qwzq5` in PR #3 (https://github.com/sjloper824/toast-performace-system-log/pull/3) and goes live with ONE merge.
 - [ ] Strength sync fix: upload starts before the form resets (save-crash on self-made workouts), auto-retry of unsynced sessions, re-entry dedupe, "waiting to sync · Sync now" notice.
 - [ ] Today dashboard (new home screen): "Today's briefing" (2-3 lines above the card: hard/easy day + what's going up, general plan note, morning email's top tip), today's planned session from the Plan tab with each movement's change vs last time on its own row, LOAD THIS WORKOUT fills Workouts with the plan's weights (Recommend fills any the plan leaves open), tomorrow, this week (status per day + sessions / run miles / calories / weight), and Progress (best recent set vs ~10 weeks ago, estimated-1RM).
-- [ ] Menu bar stays pinned at the top while scrolling. Needs backend tab=plan (in apps-script/Code.gs, NOT yet deployed by Steve: one laptop paste + New version).
+- [ ] Menu bar stays pinned at the top while scrolling.
+- [ ] Overall session rating (1-5) and session notes removed from the Workouts tab; new sessions save no rating.
+- [ ] Demo mode for previews: open the app with ?demo=1 to see the Today screen with sample data (shows a sample midweek day, never reads or writes the Sheet).
 - [ ] Workout picker from the Sheet's Workouts tab + Rename / Remove / Save Workout in the app; phone-only presets (e.g. "[OS] Day B - Trap bar") copied into the Sheet on first load.
 - Merge-day checks: credits show reset in Netlify Usage -> merge PR #3 -> on the phone: picker lists the Sheet workouts, Day B appears in the Workouts tab, and a saved session shows up in the Strength tab within seconds.
 - Add new app changes to this same branch/PR and to this list; don't merge to main before Dec 1.
-Already live (no deploy needed): backend script Version 20 (Recommend name matching + similar movements, meal_type saving, Workouts endpoints, secrets in Script Properties), Sheet exercise-name cleanup, Workouts tab, Nutrition meal_type column.
+Already live (no deploy needed): backend script Version 21 (adds tab=plan for the Today screen), Version 20 (Recommend name matching + similar movements, meal_type saving, Workouts endpoints, secrets in Script Properties), Sheet exercise-name cleanup, Workouts tab, Nutrition meal_type column.
 Backlog (no deploy needed, not started): stop the run importer filling Script Properties (it makes the settings page read-only); remove the duplicate Oct 1 run rows in Runs.

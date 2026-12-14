@@ -339,7 +339,9 @@ const PRESETS_KEY = "toast:presets";
 const SHEET_WORKOUTS_KEY = "toast:sheetWorkouts";
 const PUSH = "#A66CFF";
 const PULL = "#FF6FA5";
+var DEMO_TODAY = null; // demo mode shows a sample midweek day (set below)
 const today = () => {
+  if (DEMO_TODAY) return DEMO_TODAY;
   const d = new Date();
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 };
@@ -677,7 +679,7 @@ function buildDraftFromTemplate(t) {
   return {
     type: t.label,
     date: today(),
-    feel: 3,
+    feel: null,
     notes: "",
     finisher: null,
     exercises: (t.exercises || []).map(ex => ({
@@ -1057,6 +1059,103 @@ function parsePrescription(text) {
     extras
   };
 }
+// Preview-only sample data: open the app with ?demo=1 to see the Today screen filled in
+// (dates are relative to today). Nothing is read from or written to the Sheet.
+const DEMO = typeof location !== "undefined" && /[?&]demo(=1)?(&|$)/.test(location.search);
+function buildDemoData(t) {
+  const d = k => addDaysIso(t, k);
+  const RX = {
+    "Day A": ["HARD", "Box jump 3x3 low box + med ball slam 3x5 @ 20; double KB front squat 3x8 @ 53s; barbell row 4x5 @ 170; seated DB press 4x3-5 @ 65 (any set under 3: finish at 60x5); Pallof press 3x10 each @ 75. All lb.", "Front squats on fresh legs"],
+    "Easy run": ["EASY", "4 mi, HR under 150", ""],
+    "Day B": ["HARD", "Med ball slam 3x5 @ 20 + chest pass 3x5 @ 15; DB incline press 4x3-5 @ 70 (beat 5,4,2; under 3: finish at 65x5); trap bar deadlift 3x6 @ 285; single-arm cable row 3x10 each @ 110 + face pull 3x12 @ 110; Copenhagen 3x12 each + calf raise 3x12 @ 120; push/pull ladder 10 min. All lb.", "Trap bar up after 275x6 last week"],
+    "Rest": ["EASY", "", "Recovery before the retest"],
+    "CrossFit: AMRAP retest": ["HARD", "20-min AMRAP: 12 cal row, 10 KB swings @ 53, 8 DB push press @ 35s, 8 push-ups. Baseline 7 rounds + 12 cal (Nov 6)", "Benchmark retest"]
+  };
+  const cycle = ["Day A", "Easy run", "Day B", "Rest", "CrossFit: AMRAP retest", "Easy run", "Rest"];
+  const plan = [];
+  for (let k = -6; k <= 6; k++) {
+    const session = cycle[((k + 2) % 7 + 7) % 7];
+    const [day_type, prescription, note] = RX[session];
+    plan.push({
+      date: d(k),
+      weekday: new Date(d(k) + "T00:00:00").toLocaleDateString("en-US", {
+        weekday: "short"
+      }),
+      session,
+      day_type,
+      prescription,
+      status: k < 0 ? k === -4 ? "missed" : "done" : "planned",
+      note: k === -4 ? "Skipped, legs were tired" : note
+    });
+  }
+  const ex = (name, w, r, n = 3) => ({
+    name,
+    sets: Array.from({
+      length: n
+    }, () => ({
+      weight: String(w),
+      reps: String(r)
+    }))
+  });
+  const sess = (k, type, exercises) => ({
+    id: "demo" + k,
+    date: d(k),
+    type,
+    synced: true,
+    exercises
+  });
+  const sessions = [sess(-2, "Day A", [ex("Barbell Row", 170, 5, 4), ex("Seated DB Press", 65, 5, 4), ex("Pallof Press", 75, 10)]), sess(-7, "Day B", [ex("Med Ball Slam", 20, 5), ex("Med Ball Chest Pass", 15, 5), ex("DB Incline Press", 70, 5, 4), ex("Trap Bar Deadlift", 275, 6), ex("Single-Arm Cable Row", 110, 10), ex("Face Pull", 110, 12), ex("Copenhagen", "BW", 12), ex("Standing Calf Raise", 115, 12)]), sess(-28, "Day B", [ex("Trap Bar Deadlift", 255, 6), ex("DB Incline Press", 65, 6, 4), ex("Standing Calf Raise", 100, 12)]), sess(-30, "Day A", [ex("Barbell Row", 155, 5, 4), ex("Pallof Press", 70, 10)]), sess(-49, "Day B", [ex("Trap Bar Deadlift", 225, 5), ex("DB Incline Press", 60, 8, 4), ex("Standing Calf Raise", 90, 15)]), sess(-51, "Day A", [ex("Barbell Row", 135, 8, 4), ex("Seated DB Press", 55, 8), ex("Pallof Press", 70, 10)])];
+  const runs = [{
+    date: d(-1),
+    run_type: "Outdoor Running",
+    section: "summary",
+    distance: "3.52 mi",
+    avg_hr: "141"
+  }, {
+    date: d(-8),
+    run_type: "Outdoor Running",
+    section: "summary",
+    distance: "4.00 mi",
+    avg_hr: "140"
+  }];
+  const meals = [2380, 2610, 2190, 2450, 2300, 2520].map((cal, i) => ({
+    id: "dm" + i,
+    date: d(-1 - i),
+    name: "Demo meal",
+    cal,
+    p: 0,
+    c: 0,
+    f: 0
+  }));
+  const weights = Array.from({
+    length: 14
+  }, (_, i) => ({
+    date: d(-1 - i),
+    lb: Math.round((167.6 + i * 0.09 + (i % 3 === 0 ? 0.3 : 0)) * 10) / 10
+  }));
+  const recap = {
+    date: d(-1),
+    kind: "json",
+    recap: {
+      focus: ["Legs fresh after yesterday's easy run; trap bar is the priority.", "Hard day: get carbs in before you train."]
+    }
+  };
+  return {
+    plan,
+    sessions,
+    runs,
+    meals,
+    weights,
+    recap
+  };
+}
+if (DEMO) {
+  // On a Monday or Tuesday, show this week's Wednesday so "This week" has days to show.
+  const t = today();
+  const dow = (new Date(t + "T00:00:00").getDay() + 6) % 7;
+  if (dow < 2) DEMO_TODAY = addDaysIso(t, 2 - dow);
+}
+const DEMO_DATA = DEMO ? buildDemoData(today()) : null;
 const isLiftingSession = (row, parsed) => !!row && parsed.exercises.length >= 2 && !/\b(run|rest|crossfit|wod|amrap|cardio|elliptical|bike)\b/i.test(row.session || "");
 async function postWorkoutChange(cfg, change) {
   try {
@@ -1232,7 +1331,8 @@ function buildCSV(list) {
 function summaryText(s) {
   const lines = ["Toast — Strength Log", `${s.type} · ${s.date}`];
   const feel = FEELS.find(f => f.v === Number(s.feel));
-  lines.push(`Overall feel: ${s.feel}/5 (${feel ? feel.label : ""})`, "");
+  if (s.feel) lines.push(`Overall feel: ${s.feel}/5 (${feel ? feel.label : ""})`);
+  lines.push("");
   s.exercises.forEach(e => {
     const done = e.sets.filter(st => st.weight || st.reps || st.note);
     if (!done.length && !e.note && !e.feel) return;
@@ -2835,7 +2935,7 @@ function App() {
   const [view, setView] = useState("today"); // "today" | "workouts" | "nutrition" | "settings"
   const [menuOpen, setMenuOpen] = useState(false);
   const [dashSessions, setDashSessions] = useState(null);
-  const [dashRecap, setDashRecap] = useState(null);
+  const [dashRecap, setDashRecap] = useState(DEMO ? DEMO_DATA.recap : null);
   const [dashWeights, setDashWeights] = useState(null);
   const [dashLoading, setDashLoading] = useState(false);
   const [dashError, setDashError] = useState("");
@@ -2906,13 +3006,17 @@ function App() {
   }, numKeypad ? "ABC" : "123")) : null;
   const [showRestore, setShowRestore] = useState(false);
   const [restoreText, setRestoreText] = useState("");
-  const [cfg, setCfg] = useState(() => LS.get(CFG_KEY) || {
+  // Demo mode never talks to the Sheet, even if this browser has it connected.
+  const [cfg, setCfg] = useState(() => DEMO ? {
+    url: "",
+    token: ""
+  } : LS.get(CFG_KEY) || {
     url: "",
     token: ""
   });
   const [confirmOpen, setConfirmOpen] = useState(false);
   // nutrition
-  const [mealHistory, setMealHistory] = useState([]); // full logged history, for Quick Add + Suggested Meals
+  const [mealHistory, setMealHistory] = useState(DEMO ? DEMO_DATA.meals : []); // full logged history, for Quick Add + Suggested Meals
   const [mealLog, setMealLog] = useState([]);
   const [mealText, setMealText] = useState("");
   const [estLoading, setEstLoading] = useState(false);
@@ -2923,7 +3027,7 @@ function App() {
   const [dragBucket, setDragBucket] = useState(null);
   const [dragPos, setDragPos] = useState(null);
   const dragBucketRef = useRef(null);
-  const [weights, setWeights] = useState([]);
+  const [weights, setWeights] = useState(DEMO ? DEMO_DATA.weights : []);
   const [wInput, setWInput] = useState("");
   const [nutLoaded, setNutLoaded] = useState(false);
   const flash = m => {
@@ -2939,11 +3043,11 @@ function App() {
   }, [templateKey]);
   // Full workout history from the Sheet, so the movement dropdown also knows
   // movements logged on other devices.
-  const [sheetSessions, setSheetSessions] = useState([]);
+  const [sheetSessions, setSheetSessions] = useState(DEMO ? DEMO_DATA.sessions : []);
   const [nameFocusId, setNameFocusId] = useState(null);
   const focusNameIdRef = useRef(null);
   useEffect(() => {
-    if (!cfg.url) return;
+    if (!cfg.url || DEMO) return;
     fetchSheetRows(cfg).then(rows => setSheetSessions(rowsToSessions(rows))).catch(() => {});
   }, [cfg.url]);
   // Workout picker list from the Sheet's Workouts tab (cached for offline/instant start).
@@ -3008,7 +3112,7 @@ function App() {
   };
   const saveCfg = c => {
     setCfg(c);
-    LS.set(CFG_KEY, c);
+    if (!DEMO) LS.set(CFG_KEY, c);
   };
   const markSynced = (id, ok) => {
     const next = (LS.get(STORAGE_KEY) || []).map(s => s.id === id ? {
@@ -4014,12 +4118,12 @@ function App() {
     }
   };
   // ----- Today dashboard: plan from the Sheet's Plan tab + what's been logged -----
-  const [planRows, setPlanRowsState] = useState(() => LS.get("toast:plan"));
-  const [runRows, setRunRows] = useState([]);
+  const [planRows, setPlanRowsState] = useState(() => DEMO ? DEMO_DATA.plan : LS.get("toast:plan"));
+  const [runRows, setRunRows] = useState(DEMO ? DEMO_DATA.runs : []);
   const [todayLoading, setTodayLoading] = useState(false);
   const [planUnavailable, setPlanUnavailable] = useState(false);
   const loadToday = async () => {
-    if (!cfg.url) return;
+    if (!cfg.url || DEMO) return;
     setTodayLoading(true);
     const [plan, runs, all, ws, recap] = await Promise.all([fetchTab(cfg, "plan", "day_type").catch(() => null), fetchTab(cfg, "runs", "run_id").catch(() => null), fetchAllMeals(cfg).catch(() => null), fetchWeights(cfg).catch(() => null), fetchRecap(cfg).catch(() => null)]);
     if (plan) {
@@ -4585,10 +4689,12 @@ function App() {
   })), /*#__PURE__*/React.createElement("div", {
     className: "text-[11px] text-white/30 mt-2"
   }, "Compares your best recent set with where you started, counting both weight and reps."));
-  const todayNotice = !cfg.url ? "Connect your Sheet in Settings to see your plan here." : planUnavailable && !planList.length ? "Your Sheet's script needs a small update before your plan can show here." : "";
+  const todayNotice = DEMO ? "" : !cfg.url ? "Connect your Sheet in Settings to see your plan here." : planUnavailable && !planList.length ? "Your Sheet's script needs a small update before your plan can show here." : "";
   const todayView = /*#__PURE__*/React.createElement("div", null, todayNotice ? /*#__PURE__*/React.createElement("div", {
     className: card + " text-[14px] text-white/60"
-  }, todayNotice) : /*#__PURE__*/React.createElement(React.Fragment, null, intro, todayCard, tomorrowCard, weekCard, progressCard, todayLoading && /*#__PURE__*/React.createElement("div", {
+  }, todayNotice) : /*#__PURE__*/React.createElement(React.Fragment, null, DEMO && /*#__PURE__*/React.createElement("div", {
+    className: "mb-4 rounded-xl border border-[#e0b877]/40 bg-[#e0b877]/10 px-3.5 py-2.5 text-[12px] text-[#e0b877]"
+  }, "Demo mode: sample data to preview this screen. Nothing here is your real log, and nothing is saved to your Sheet."), intro, todayCard, tomorrowCard, weekCard, progressCard, todayLoading && /*#__PURE__*/React.createElement("div", {
     className: "text-[11px] text-white/30 text-center"
   }, "Updating…")));
   const syncNotice = cfg.url && pendingCount > 0 && /*#__PURE__*/React.createElement("button", {
@@ -5067,27 +5173,7 @@ function App() {
     onChange: v => setField("wod", v),
     onReset: () => setField("wod", null),
     history: wodHistory
-  }))), /*#__PURE__*/React.createElement("div", {
-    className: "mt-6 pt-5 border-t border-white/10"
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "text-[11px] uppercase tracking-[0.14em] font-semibold text-white/40"
-  }, "Overall session"), /*#__PURE__*/React.createElement("div", {
-    className: "flex gap-1.5 mt-1.5"
-  }, FEELS.map(f => /*#__PURE__*/React.createElement("button", {
-    key: f.v,
-    onClick: () => setField("feel", f.v),
-    className: `flex-1 py-2 rounded-md text-xs font-semibold border ${Number(draft.feel) === f.v ? "bg-[#A66CFF] text-[#141414] border-[#A66CFF]" : "bg-[#1f1f1f] text-white/50 border-white/10"}`
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "text-sm font-black"
-  }, f.v), /*#__PURE__*/React.createElement("div", {
-    className: "text-[9px] uppercase tracking-wide"
-  }, f.label)))), /*#__PURE__*/React.createElement("textarea", {
-    rows: 2,
-    placeholder: "Session notes — sleep, footy fatigue, time crunch…",
-    value: draft.notes,
-    onChange: e => setField("notes", e.target.value),
-    className: "w-full mt-3 bg-[#1f1f1f] border border-white/10 rounded-md px-3 py-2 text-sm text-white outline-none resize-none"
-  })), /*#__PURE__*/React.createElement("button", {
+  }))), /*#__PURE__*/React.createElement("button", {
     onClick: requestSave,
     className: "bebas w-full mt-6 bg-[#A66CFF] text-[#141414] rounded-2xl py-3.5 text-xl tracking-[0.05em]"
   }, "SAVE SESSION"), syncNotice, (!allTemplates[templateKey] || templateKey === "freestyle") && draft.exercises.length > 0 && /*#__PURE__*/React.createElement("button", {
