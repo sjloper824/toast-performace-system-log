@@ -58,12 +58,17 @@ Weight/reps inputs should default to a numeric keypad (inputMode=decimal/numeric
 - GitHub auth: fine-grained PAT scoped to this repo only, Contents: Read/write.
 - Keep styling consistent with the dark theme tokens and "bebas" header class across the app.
 
+## HOSTING MOVE -- Netlify -> Cloudflare (in progress, Dec 16 2026)
+- Cloudflare Workers project "toast-performace-system-log" (Steve's account) builds from this repo's main via Workers Builds (no build command, deploy = `npx wrangler deploy`, root /). Live at https://toast-performace-system-log.stephenj-loper.workers.dev; preview URLs (*-toast-performace-system-log.stephenj-loper.workers.dev) enabled for non-production branches. Free plan: 500 builds/month, static traffic free.
+- Steve's phone moved to the new address Dec 16 (Settings re-entered). Netlify still deploys on main pushes (15 credits each) until it's disconnected — next step after a few days of normal use: remove Netlify, then rewrite the Netlify credit/preview rules in Workflow notes for Cloudflare previews.
+
 ## RELEASES
 - Dec 14, 2026: PR #3 merged live (one deploy, 15 credits): strength sync fix + auto-retry; Today dashboard (home screen, no briefing text); "Adjust my plan" chat (needs script Version 22, live); pinned menu; session rating/notes removed; ?demo=1 demo mode; workout picker from the Sheet's Workouts tab (Day A updated, Day B + "Day B - Hotel (DB only)" added Dec 14).
 - Merge-day checks (pending, on Steve's phone): picker lists the Sheet workouts incl. Day B, a saved session shows up in the Strength tab within seconds, the chat works on the live site.
 - New app changes: start a fresh branch + PR, batch them, preview, merge once after Steve says go.
 - NEXT APP UPDATE (queued, not started; batch, preview, merge once after Steve's go):
   - [ ] Today card: the day's whole Plan note shows under Pallof press because noteMatches attaches a general note to any movement it mentions. Only show movement-specific notes under a movement; keep the day note at the top.
+  - [ ] Settings: trim spaces from the Sheet link and token (iOS paste adds a trailing space; the backend then answers 'bad token' and Today wrongly says the script needs an update). Show 'Check your Sheet link/token' when the backend says bad token.
   - [ ] Today card: "Up 25 lb from last time (45x10 on Nov 30)" on Pallof is misleading (cable stack settings aren't comparable). Skip or soften the change-vs-last-time line for cable/band accessory movements.
 Also live (no deploy needed): backend script Version 23 (self-update from GitHub main), Version 22 (plan chat: action=adjust + applyPlan), Version 21 (adds tab=plan for the Today screen), Version 20 (Recommend name matching + similar movements, meal_type saving, Workouts endpoints, secrets in Script Properties), Sheet exercise-name cleanup, Workouts tab, Nutrition meal_type column.
 Backlog (no deploy needed, not started): stop the run importer filling Script Properties (it makes the settings page read-only); remove the duplicate Oct 1 run rows in Runs.
