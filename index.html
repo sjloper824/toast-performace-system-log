@@ -4689,14 +4689,15 @@ function App() {
   };
   const isStackMove = name => /cable|band|pallof|face pull|machine|pulldown|pushdown/i.test(name);
   const titleCase = s => String(s || "").replace(/\b([a-z])/g, c => c.toUpperCase());
-  // One plain line per movement: last time's top set, plus a small tag only when the planned weight changes.
+  // Each movement: name, then labeled lines in plain words (Today / Last time / Note).
+  const lbText = w => /^[\d.–]+$/.test(String(w)) ? `${w} lb` : String(w);
   const lastInfo = (p, name, before) => {
     const last = (movementLog.get(normMove(name)) || []).find(h => h.date < before);
     if (!last) return {
-      line: "First time",
+      line: "First time doing this",
       tag: null
     };
-    const line = `Last time: ${last.w > 0 ? fmtW(last.w) : "BW"}×${last.r} · ${shortDate(last.date)}`;
+    const line = `${shortDate(last.date)} · best set ${last.r} reps ${last.w > 0 ? `@ ${fmtW(last.w)} lb` : "bodyweight"}`;
     const w = parseFloat(p.weight);
     if (!(w > 0) || !(last.w > 0) || w === last.w || isStackMove(name)) return {
       line,
@@ -4713,31 +4714,27 @@ function App() {
       }
     };
   };
-  const targetText = p => `${p.sets}×${p.reps}${p.perSide ? " each" : ""}${p.weight ? ` @ ${p.weight}${p.weightHigh ? "-" + p.weightHigh : ""}` : ""}`;
+  const targetText = p => `${p.sets} sets × ${p.reps.replace("-", "–")} reps${p.perSide ? " each side" : ""}${p.weight ? ` @ ${lbText(p.weight + (p.weightHigh ? "–" + p.weightHigh : ""))}` : ""}`;
+  const rowLine = (label, value, valueCls, extra) => /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-3 text-[14px] leading-snug mt-1"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "w-[68px] shrink-0 text-white/45"
+  }, label), /*#__PURE__*/React.createElement("span", {
+    className: valueCls
+  }, value, extra));
   const movementRow = (p, i, before) => {
     const name = canonicalMovement(p.name);
     const info = lastInfo(p, name, before);
-    const head = /*#__PURE__*/React.createElement("div", {
-      className: "flex justify-between items-baseline gap-3 text-[15px]"
-    }, /*#__PURE__*/React.createElement("span", {
-      className: "text-white font-semibold"
-    }, titleCase(name)), /*#__PURE__*/React.createElement("span", {
-      className: "flex items-baseline gap-1.5 shrink-0"
-    }, info.tag && /*#__PURE__*/React.createElement("span", {
-      className: "text-[11px] font-semibold rounded-full px-1.5 py-0.5 " + info.tag.cls
-    }, info.tag.text), /*#__PURE__*/React.createElement("span", {
-      className: "text-white/85 tabular-nums"
-    }, targetText(p))));
-    const cue = p.cue && /*#__PURE__*/React.createElement("div", {
-      className: "text-[13px] text-white/70 mt-1 leading-snug"
-    }, p.cue);
-    const last = /*#__PURE__*/React.createElement("div", {
-      className: "text-[12px] text-white/40 mt-0.5"
-    }, info.line);
+    const tag = info.tag && /*#__PURE__*/React.createElement("span", {
+      className: "ml-2 text-[11px] font-semibold rounded-full px-1.5 py-0.5 align-middle " + info.tag.cls
+    }, info.tag.text);
+    const title = /*#__PURE__*/React.createElement("div", {
+      className: "text-white font-semibold text-[16px]"
+    }, titleCase(name));
     return /*#__PURE__*/React.createElement("div", {
       key: i,
-      className: "py-2.5 border-b border-white/5 last:border-b-0"
-    }, head, cue, last);
+      className: "py-3 border-b border-white/5 last:border-b-0"
+    }, title, rowLine("Today", targetText(p), "text-white tabular-nums", tag), rowLine("Last time", info.line, "text-white/70 tabular-nums"), p.cue && rowLine("Note", p.cue, "text-white/70"));
   };
   const prescriptionList = (row, parsed, before = todayIso) => {
     if (parsed.exercises.length < 2) return row.prescription && /*#__PURE__*/React.createElement("div", {
