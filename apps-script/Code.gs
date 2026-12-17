@@ -561,6 +561,7 @@ function adjustPlan(e) {
       + 'Follow the rules document below (weekly rhythm, session definitions, constraints, reflow rules). Use his recent logs to set realistic weights. '
       + 'Changes he will see: give "changes" only for dates that should change, each a full replacement of that day\'s row. Dates must be between ' + todayIso + ' and ' + lastIso + ', except you may update the status and note of a past day in the plan if he tells you what happened on it. '
       + 'Write prescriptions in the same style as the plan: movements separated by "; ", supersets joined by " + ", "NxR @ weight" in lb, ending with "All lb." when there are weights. Keep a session\'s existing movements unless there is a reason to change them. '
+      + 'A tip in brackets after a movement is shown to him word for word in his app mid-workout, so write it in plain English with no shorthand: not "beat 3,5@65,4,3" or "faded to 70x3,70x2" but "last time you got 3 reps, then 5 at 65, then 4 and 3. Try to beat that". Never put ";" or " + " inside a tip. '
       + 'A day he did something else on: set session and prescription to what he did, status "swapped", and say in the note what it replaced. A session you move: status "planned" on its new date and a note saying where it came from; the day it left gets what replaces it. '
       + 'The "note" explains the change in a few plain words; it is shown to him on that day. '
       + 'If he only asks a question, answer it and return no changes. If you need one detail before changing anything, ask it and return no changes. '
