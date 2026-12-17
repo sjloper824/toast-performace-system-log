@@ -1,0 +1,10 @@
+# Repo files that must not be served by the site
+.git/
+.git/**
+.github
+.wrangler
+node_modules
+apps-script
+CLAUDE.md
+wrangler.jsonc
+.assetsignore

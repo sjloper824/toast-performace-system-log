@@ -1,0 +1,9 @@
+// Cloudflare Workers config: this repo is a static site (index.html), no Worker code.
+// Workers Builds runs `wrangler deploy` on main and `wrangler versions upload` (preview links) on other branches.
+{
+  "name": "toast-performace-system-log",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "."
+  }
+}
