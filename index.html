@@ -1031,6 +1031,11 @@ function splitTopLevel(s, sep) {
 }
 // Plan prescriptions are written like "trap bar deadlift 3x6 @ 285; single-arm cable
 // row 3x10 each @ 110 + face pull 3x12 @ 110; push/pull ladder 10 min. All lb."
+// "each hand (up from 65" -> "each hand (up from 65)": trimming the cue's closing bracket can leave one open.
+function balanceParens(t) {
+  const open = (t.match(/\(/g) || []).length - (t.match(/\)/g) || []).length;
+  return open > 0 ? t + ")".repeat(open) : t;
+}
 function parsePrescription(text) {
   const clean = String(text || "").replace(/\bAll (weights in )?lb\.?/gi, "").trim();
   const exercises = [],
@@ -1051,7 +1056,7 @@ function parsePrescription(text) {
         perSide: !!m[4],
         weight: m[5] || "",
         weightHigh: m[6] || "",
-        cue: m[7].replace(/^[,\s(]+|[)\s]+$/g, "").trim()
+        cue: balanceParens(m[7].replace(/^[,\s(]+|[)\s]+$/g, "").trim())
       });
     });
   });
