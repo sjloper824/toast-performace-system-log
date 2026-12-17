@@ -997,6 +997,7 @@ async function fetchTab(cfg, tab, expectKey) {
   const d = await (await fetch(url, {
     method: "GET"
   })).json();
+  if (d && d.error === "bad token") throw new Error("bad token");
   if (!d.ok || !Array.isArray(d.rows)) return null;
   if (expectKey && d.rows.length && !(expectKey in d.rows[0])) return null;
   return d.rows;
@@ -3082,10 +3083,10 @@ function App() {
   const [cfg, setCfg] = useState(() => DEMO ? {
     url: "",
     token: ""
-  } : LS.get(CFG_KEY) || {
-    url: "",
-    token: ""
-  });
+  } : (c => ({
+    url: String(c.url || "").trim(),
+    token: String(c.token || "").trim()
+  }))(LS.get(CFG_KEY) || {}));
   const [confirmOpen, setConfirmOpen] = useState(false);
   // nutrition
   const [mealHistory, setMealHistory] = useState(DEMO ? DEMO_DATA.meals : []); // full logged history, for Quick Add + Suggested Meals
@@ -3120,8 +3121,9 @@ function App() {
   const focusNameIdRef = useRef(null);
   useEffect(() => {
     if (!cfg.url || DEMO) return;
-    fetchSheetRows(cfg).then(rows => setSheetSessions(rowsToSessions(rows))).catch(() => {});
-  }, [cfg.url]);
+    const t = setTimeout(() => fetchSheetRows(cfg).then(rows => setSheetSessions(rowsToSessions(rows))).catch(() => {}), 600);
+    return () => clearTimeout(t);
+  }, [cfg.url, cfg.token]);
   // Workout picker list from the Sheet's Workouts tab (cached for offline/instant start).
   const [sheetWorkouts, setSheetWorkoutsState] = useState(() => LS.get(SHEET_WORKOUTS_KEY));
   const setSheetWorkouts = list => {
@@ -3183,6 +3185,12 @@ function App() {
     LS.set(STORAGE_KEY, next);
   };
   const saveCfg = c => {
+    // iOS paste often adds a trailing space, which makes the Sheet reject the token.
+    c = {
+      ...c,
+      url: String(c.url || "").trim(),
+      token: String(c.token || "").trim()
+    };
     setCfg(c);
     if (!DEMO) LS.set(CFG_KEY, c);
   };
@@ -4303,12 +4311,13 @@ function App() {
   const loadToday = async () => {
     if (!cfg.url || DEMO) return;
     setTodayLoading(true);
-    const [plan, runs, all, ws, recap] = await Promise.all([fetchTab(cfg, "plan", "day_type").catch(() => null), fetchTab(cfg, "runs", "run_id").catch(() => null), fetchAllMeals(cfg).catch(() => null), fetchWeights(cfg).catch(() => null), fetchRecap(cfg).catch(() => null)]);
-    if (plan) {
+    const [plan, runs, all, ws, recap] = await Promise.all([fetchTab(cfg, "plan", "day_type").catch(e => e && e.message === "bad token" ? "bad token" : null), fetchTab(cfg, "runs", "run_id").catch(() => null), fetchAllMeals(cfg).catch(() => null), fetchWeights(cfg).catch(() => null), fetchRecap(cfg).catch(() => null)]);
+    const badToken = plan === "bad token";
+    if (plan && !badToken) {
       setPlanRowsState(plan);
       LS.set("toast:plan", plan);
     }
-    setPlanUnavailable(!plan);
+    setPlanUnavailable(badToken ? "token" : !plan);
     if (runs) setRunRows(runs);
     if (all) setMealHistory(all);
     if (ws) setWeights(ws);
@@ -4316,8 +4325,9 @@ function App() {
     setTodayLoading(false);
   };
   useEffect(() => {
-    loadToday();
-  }, [cfg.url]);
+    const t = setTimeout(loadToday, 600);
+    return () => clearTimeout(t);
+  }, [cfg.url, cfg.token]);
   // Match a plan's movement name to how it's already logged ("calf raise" -> "Standing Calf Raise").
   const canonicalMovement = raw => {
     const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -4338,7 +4348,7 @@ function App() {
       perSide: p.perSide,
       feel: null,
       note: "",
-      recWhy: [changeVsLast(p, canonicalMovement(p.name)).text, row.note && noteMatches(row.note, canonicalMovement(p.name)) ? row.note : "", p.cue].filter(Boolean).join(" · "),
+      recWhy: [changeVsLast(p, canonicalMovement(p.name)).text, p.cue].filter(Boolean).join(" · "),
       sets: Array.from({
         length: p.sets
       }, () => ({
@@ -4639,48 +4649,78 @@ function App() {
       text: `Same weight as last time (${lastTxt})${repsGoal > last.r ? ", going for more reps." : "."}`
     };
   };
-  // A plan note that talks about one movement ("Trap bar up after 275x6") belongs with it.
-  const noteMatches = (note, name) => {
-    const words = normMove(name).split(" ");
-    const key = words.slice(0, Math.min(2, words.length)).join(" ");
-    return key.length > 3 && normMove(note).includes(key);
-  };
   const DIR_STYLE = {
     up: ["↑", "text-[#7ED9A8]"],
     down: ["↓", "text-[#e0b877]"],
-    same: ["=", "text-white/50"],
-    new: ["★", "text-[#A66CFF]"]
+    same: ["=", "text-white/50"]
+  };
+  const isStackMove = name => /cable|band|pallof|face pull|machine|pulldown|pushdown/i.test(name);
+  const titleCase = s => String(s || "").replace(/\b([a-z])/g, c => c.toUpperCase());
+  // One plain line per movement: last time's top set, plus a small tag only when the planned weight changes.
+  const lastInfo = (p, name, before) => {
+    const last = (movementLog.get(normMove(name)) || []).find(h => h.date < before);
+    if (!last) return {
+      line: "First time",
+      tag: null
+    };
+    const line = `Last time: ${last.w > 0 ? fmtW(last.w) : "BW"}×${last.r} · ${shortDate(last.date)}`;
+    const w = parseFloat(p.weight);
+    if (!(w > 0) || !(last.w > 0) || w === last.w || isStackMove(name)) return {
+      line,
+      tag: null
+    };
+    return {
+      line,
+      tag: w > last.w ? {
+        text: `+${fmtW(w - last.w)} lb`,
+        cls: "bg-[#7ED9A8]/15 text-[#7ED9A8]"
+      } : {
+        text: `−${fmtW(last.w - w)} lb`,
+        cls: "bg-[#e0b877]/15 text-[#e0b877]"
+      }
+    };
+  };
+  const targetText = p => `${p.sets}×${p.reps}${p.perSide ? " each" : ""}${p.weight ? ` @ ${p.weight}${p.weightHigh ? "-" + p.weightHigh : ""}` : ""}`;
+  const movementRow = (p, i, before) => {
+    const name = canonicalMovement(p.name);
+    const info = lastInfo(p, name, before);
+    const head = /*#__PURE__*/React.createElement("div", {
+      className: "flex justify-between items-baseline gap-3 text-[15px]"
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-white font-semibold"
+    }, titleCase(name)), /*#__PURE__*/React.createElement("span", {
+      className: "flex items-baseline gap-1.5 shrink-0"
+    }, info.tag && /*#__PURE__*/React.createElement("span", {
+      className: "text-[11px] font-semibold rounded-full px-1.5 py-0.5 " + info.tag.cls
+    }, info.tag.text), /*#__PURE__*/React.createElement("span", {
+      className: "text-white/85 tabular-nums"
+    }, targetText(p))));
+    const cue = p.cue && /*#__PURE__*/React.createElement("div", {
+      className: "text-[13px] text-white/70 mt-1 leading-snug"
+    }, p.cue);
+    const last = /*#__PURE__*/React.createElement("div", {
+      className: "text-[12px] text-white/40 mt-0.5"
+    }, info.line);
+    return /*#__PURE__*/React.createElement("div", {
+      key: i,
+      className: "py-2.5 border-b border-white/5 last:border-b-0"
+    }, head, cue, last);
   };
   const prescriptionList = (row, parsed, before = todayIso) => {
     if (parsed.exercises.length < 2) return row.prescription && /*#__PURE__*/React.createElement("div", {
       className: "mt-3 text-[14px] text-white/80 leading-relaxed"
     }, row.prescription);
-    const rows = parsed.exercises.map((p, i) => {
-      const name = canonicalMovement(p.name);
-      const ch = changeVsLast(p, name, before);
-      const [icon, color] = DIR_STYLE[ch.dir];
-      const note = row.note && noteMatches(row.note, name) ? row.note : "";
-      return /*#__PURE__*/React.createElement("div", {
-        key: i,
-        className: "py-2.5 border-b border-white/5 last:border-b-0"
-      }, /*#__PURE__*/React.createElement("div", {
-        className: "flex justify-between gap-3 text-[15px]"
-      }, /*#__PURE__*/React.createElement("span", {
-        className: "text-white font-semibold"
-      }, name), /*#__PURE__*/React.createElement("span", {
-        className: "text-white/80 tabular-nums shrink-0"
-      }, `${p.sets}×${p.reps}${p.perSide ? " each" : ""}${p.weight ? ` @ ${p.weight}${p.weightHigh ? "-" + p.weightHigh : ""}` : ""}`)), /*#__PURE__*/React.createElement("div", {
-        className: "text-[12px] mt-0.5 " + color
-      }, icon, " ", ch.text), (p.cue || note) && /*#__PURE__*/React.createElement("div", {
-        className: "text-[12px] text-white/45 mt-0.5"
-      }, [note, p.cue].filter(Boolean).join(" · ")));
-    });
+    const rows = parsed.exercises.map((p, i) => movementRow(p, i, before));
     return /*#__PURE__*/React.createElement("div", {
       className: "mt-2"
     }, ...rows, parsed.extras.length > 0 && /*#__PURE__*/React.createElement("div", {
       className: "text-[12px] text-white/40 pt-2"
     }, "Also: ", parsed.extras.join(" · ")));
   };
+  // The plan's note is about the whole day, so it sits once under the session title.
+  const dayNote = row => row && row.note && /*#__PURE__*/React.createElement("div", {
+    className: "text-[13px] text-white/60 mt-1.5 leading-relaxed"
+  }, row.note);
   // Progress: best recent set vs where each regular lift stood ~3-10 weeks ago (estimated-1RM).
   const e1rm = h => h.w * (1 + h.r / 30);
   const progressRows = (() => {
@@ -4706,7 +4746,6 @@ function App() {
   })();
   // A 2-3 line intro: what kind of day it is and what's changing, then any general
   // plan note and the morning email's top tip. Movement-specific notes stay on their row.
-  const generalNote = todayRow && todayRow.note && !(todayIsLift && todayParsed.exercises.some(p => noteMatches(todayRow.note, canonicalMovement(p.name)))) ? todayRow.note : "";
   // Briefing: 2-3 plain lines on what today is for, how it compares, and what's next.
   const listJoin = a => a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : a[0];
   const upsFor = (row, parsed, before) => parsed.exercises.map(p => {
@@ -4738,7 +4777,7 @@ function App() {
     day: "numeric"
   })), dayTypeChip(todayRow)), todayRow ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "bebas text-[36px] leading-none text-white mt-2"
-  }, todayRow.session), dayStatus(todayIso) === "done" && /*#__PURE__*/React.createElement("div", {
+  }, todayRow.session), dayNote(todayRow), dayStatus(todayIso) === "done" && /*#__PURE__*/React.createElement("div", {
     className: "text-[12px] text-[#7ED9A8] font-semibold mt-1"
   }, "✓ Logged today"), prescriptionList(todayRow, todayParsed), todayIsLift && /*#__PURE__*/React.createElement("button", {
     onClick: () => loadPlannedWorkout(todayRow),
@@ -4748,7 +4787,6 @@ function App() {
   }, "Nothing planned for today yet. Plan it in your planning chat and it'll show up here."));
   // Tomorrow gets the same per-movement detail as today; a note about one movement sits on its row.
   const tomorrowParsedCard = parsePrescription(tomorrowRow && tomorrowRow.prescription);
-  const tomorrowGeneralNote = tomorrowRow && tomorrowRow.note && !(isLiftingSession(tomorrowRow, tomorrowParsedCard) && tomorrowParsedCard.exercises.some(p => noteMatches(tomorrowRow.note, canonicalMovement(p.name)))) ? tomorrowRow.note : "";
   const tomorrowCard = /*#__PURE__*/React.createElement("div", {
     className: card
   }, /*#__PURE__*/React.createElement("div", {
@@ -4759,9 +4797,7 @@ function App() {
     weekday: "short"
   })), dayTypeChip(tomorrowRow)), /*#__PURE__*/React.createElement("div", {
     className: "bebas text-[24px] leading-none text-white mt-2"
-  }, tomorrowRow ? tomorrowRow.session : "Not planned yet"), tomorrowGeneralNote && /*#__PURE__*/React.createElement("div", {
-    className: "text-[13px] text-white/60 mt-1.5 leading-relaxed"
-  }, tomorrowGeneralNote), tomorrowRow && !isRestRow(tomorrowRow) && prescriptionList(tomorrowRow, tomorrowParsedCard, tomorrowIso));
+  }, tomorrowRow ? tomorrowRow.session : "Not planned yet"), dayNote(tomorrowRow), tomorrowRow && !isRestRow(tomorrowRow) && prescriptionList(tomorrowRow, tomorrowParsedCard, tomorrowIso));
   const weekRows = weekDays.map(iso => {
     const r = planFor(iso);
     const st = dayStatus(iso);
@@ -4814,7 +4850,7 @@ function App() {
       className: "flex justify-between gap-3"
     }, /*#__PURE__*/React.createElement("span", {
       className: "text-[14px] text-white font-semibold truncate"
-    }, pr.name), /*#__PURE__*/React.createElement("span", {
+    }, titleCase(pr.name)), /*#__PURE__*/React.createElement("span", {
       className: "text-[13px] font-semibold shrink-0 " + color
     }, icon, " ", dir === "same" ? "holding" : `${pr.pct > 0 ? "+" : ""}${Math.round(pr.pct)}%`)), /*#__PURE__*/React.createElement("div", {
       className: "text-[12px] text-white/45 mt-0.5 tabular-nums"
@@ -4902,7 +4938,7 @@ function App() {
     disabled: planChatBusy || !planChatInput.trim(),
     className: "bebas bg-[#A66CFF] text-[#141414] rounded-xl px-4 py-2.5 text-[16px] tracking-[0.05em] disabled:opacity-40"
   }, "SEND")));
-  const todayNotice = DEMO ? "" : !cfg.url ? "Connect your Sheet in Settings to see your plan here." : planUnavailable && !planList.length ? "Your Sheet's script needs a small update before your plan can show here." : "";
+  const todayNotice = DEMO ? "" : !cfg.url ? "Connect your Sheet in Settings to see your plan here." : planUnavailable === "token" ? "Your Sheet link or token doesn't match. Check them in Settings (copy them exactly from where they work)." : planUnavailable && !planList.length ? "Your Sheet's script needs a small update before your plan can show here." : "";
   const todayView = /*#__PURE__*/React.createElement("div", null, todayNotice ? /*#__PURE__*/React.createElement("div", {
     className: card + " text-[14px] text-white/60"
   }, todayNotice) : /*#__PURE__*/React.createElement(React.Fragment, null, DEMO && /*#__PURE__*/React.createElement("div", {
