@@ -3194,6 +3194,39 @@ function App() {
     setCfg(c);
     if (!DEMO) LS.set(CFG_KEY, c);
   };
+  // Setup code: the Sheet link + token in one string, so a preview link (a new
+  // address with empty Settings) can be connected with one paste.
+  const SETUP_PREFIX = "toast-setup:";
+  const copySetupCode = () => {
+    const code = SETUP_PREFIX + btoa(unescape(encodeURIComponent(JSON.stringify({
+      u: cfg.url,
+      t: cfg.token
+    }))));
+    const fallback = () => window.prompt("Copy this setup code:", code);
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(() => flash("Setup code copied. Paste it in the preview's Settings."), fallback);else fallback();
+  };
+  const pasteSetupCode = async () => {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch (e) {}
+    if (!String(text).trim().startsWith(SETUP_PREFIX)) text = window.prompt("Paste your setup code:") || "";
+    text = String(text).trim();
+    if (!text) return;
+    try {
+      if (!text.startsWith(SETUP_PREFIX)) throw new Error("not a code");
+      const d = JSON.parse(decodeURIComponent(escape(atob(text.slice(SETUP_PREFIX.length)))));
+      if (!d.u) throw new Error("no url");
+      saveCfg({
+        ...cfg,
+        url: d.u,
+        token: d.t || ""
+      });
+      flash("Sheet connected ✓");
+    } catch (e) {
+      flash("That isn't a setup code. Copy it again from Settings in your app.");
+    }
+  };
   const markSynced = (id, ok) => {
     const next = (LS.get(STORAGE_KEY) || []).map(s => s.id === id ? {
       ...s,
@@ -4941,7 +4974,10 @@ function App() {
   const todayNotice = DEMO ? "" : !cfg.url ? "Connect your Sheet in Settings to see your plan here." : planUnavailable === "token" ? "Your Sheet link or token doesn't match. Check them in Settings (copy them exactly from where they work)." : planUnavailable && !planList.length ? "Your Sheet's script needs a small update before your plan can show here." : "";
   const todayView = /*#__PURE__*/React.createElement("div", null, todayNotice ? /*#__PURE__*/React.createElement("div", {
     className: card + " text-[14px] text-white/60"
-  }, todayNotice) : /*#__PURE__*/React.createElement(React.Fragment, null, DEMO && /*#__PURE__*/React.createElement("div", {
+  }, todayNotice, !cfg.url && /*#__PURE__*/React.createElement("button", {
+    onClick: pasteSetupCode,
+    className: "block w-full mt-3 bg-[#A66CFF] text-[#141414] rounded-lg py-2.5 text-[13px] font-bold"
+  }, "Paste setup code")) : /*#__PURE__*/React.createElement(React.Fragment, null, DEMO && /*#__PURE__*/React.createElement("div", {
     className: "mb-4 rounded-xl border border-[#e0b877]/40 bg-[#e0b877]/10 px-3.5 py-2.5 text-[12px] text-[#e0b877]"
   }, "Demo mode: sample data to preview this screen. Nothing here is your real log, and nothing is saved to your Sheet."), planChatCard, todayCard, tomorrowCard, weekCard, progressCard, todayLoading && /*#__PURE__*/React.createElement("div", {
     className: "text-[11px] text-white/30 text-center"
@@ -5107,7 +5143,15 @@ function App() {
       token: e.target.value
     }),
     className: "w-full bg-[#141414] border border-white/10 rounded-md px-2 py-1.5 text-xs text-white/70 outline-none"
-  }), /*#__PURE__*/React.createElement("button", {
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2 mt-2"
+  }, cfg.url && /*#__PURE__*/React.createElement("button", {
+    onClick: copySetupCode,
+    className: "flex-1 border border-white/15 text-white/70 rounded-md py-2 text-xs font-semibold"
+  }, "Copy setup code"), /*#__PURE__*/React.createElement("button", {
+    onClick: pasteSetupCode,
+    className: "flex-1 border border-white/15 text-white/70 rounded-md py-2 text-xs font-semibold"
+  }, "Paste setup code")), /*#__PURE__*/React.createElement("button", {
     onClick: resyncAll,
     className: "w-full mt-2 bg-[#A66CFF] text-[#141414] rounded-md py-2 text-xs font-bold"
   }, "Sync pending to Sheet"), /*#__PURE__*/React.createElement("div", {
