@@ -5,5 +5,7 @@
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "."
-  }
+  },
+  // Branch builds run `wrangler preview`, which needs this block (it can stay empty).
+  "previews": {}
 }
