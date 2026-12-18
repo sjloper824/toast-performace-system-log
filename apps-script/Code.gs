@@ -565,7 +565,7 @@ function adjustPlan(e) {
       + 'A day he did something else on: set session and prescription to what he did, status "swapped", and say in the note what it replaced. A session you move: status "planned" on its new date and a note saying where it came from; the day it left gets what replaces it. '
       + 'The "note" explains the change in a few plain words; it is shown to him on that day. '
       + 'If he only asks a question, answer it and return no changes. If you need one detail before changing anything, ask it and return no changes. '
-      + 'In "reply", talk like a coach in 1 to 3 short sentences: what you changed and why. Never use em dashes.';
+      + 'In "reply", one short sentence (about 15 words) saying what moved, e.g. "Done: easy run today, Day B moves to Friday." Skip the reasons and the rule-by-rule explanation unless he asks why. Never use em dashes.';
     var user = 'Today is ' + todayIso + ' (' + weekdayOf_(todayIso) + ').\n\n'
       + 'RULES DOCUMENT:\n' + (planRulesText_() || '(unavailable; use sensible defaults: never three HARD days in a row, 48h between Day B and CrossFit, 2 days between CrossFit and Day A)') + '\n\n'
       + 'PLAN (date weekday | session | day_type | prescription | status | note):\n' + planText + '\n\n'
