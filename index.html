@@ -4695,6 +4695,8 @@ function App() {
   const isStackMove = name => /cable|band|pallof|face pull|machine|pulldown|pushdown/i.test(name);
   const titleCase = s => String(s || "").replace(/\b([a-z])/g, c => c.toUpperCase());
   // Each movement: name, then labeled lines in plain words (Today / Last time / Note).
+  // Capital letter at the start of every sentence ("last time you got..." -> "Last time you got...").
+  const sentenceCase = t => String(t || "").replace(/(^\s*|[.!?]\s+)([a-z])/g, (m, a, c) => a + c.toUpperCase());
   const lbText = w => /^[\d.–]+$/.test(String(w)) ? `${w} lb` : String(w);
   const lastInfo = (p, name, before) => {
     const last = (movementLog.get(normMove(name)) || []).find(h => h.date < before);
@@ -4721,7 +4723,7 @@ function App() {
   };
   const targetText = p => `${p.sets} sets × ${p.reps.replace("-", "–")} reps${p.perSide ? " each side" : ""}${p.weight ? ` @ ${lbText(p.weight + (p.weightHigh ? "–" + p.weightHigh : ""))}` : ""}`;
   const rowLine = (label, value, valueCls, extra) => /*#__PURE__*/React.createElement("div", {
-    className: "flex gap-3 text-[14px] leading-snug mt-1"
+    className: "flex gap-3 text-[14px] leading-snug mt-2"
   }, /*#__PURE__*/React.createElement("span", {
     className: "w-[68px] shrink-0 text-white/45"
   }, label), /*#__PURE__*/React.createElement("span", {
@@ -4734,12 +4736,12 @@ function App() {
       className: "ml-2 text-[11px] font-semibold rounded-full px-1.5 py-0.5 align-middle " + info.tag.cls
     }, info.tag.text);
     const title = /*#__PURE__*/React.createElement("div", {
-      className: "text-white font-semibold text-[16px]"
+      className: "text-[#C4A3FF] font-semibold text-[16px]"
     }, titleCase(name));
     return /*#__PURE__*/React.createElement("div", {
       key: i,
       className: "py-3 border-b border-white/5 last:border-b-0"
-    }, title, rowLine("Today", targetText(p), "text-white tabular-nums", tag), rowLine("Last time", info.line, "text-white/70 tabular-nums"), p.cue && rowLine("Note", p.cue, "text-white/70"));
+    }, title, rowLine("Today", targetText(p), "text-white tabular-nums", tag), rowLine("Last time", info.line, "text-white/70 tabular-nums"), p.cue && rowLine("Note", sentenceCase(p.cue), "text-white/70"));
   };
   const prescriptionList = (row, parsed, before = todayIso) => {
     if (parsed.exercises.length < 2) return row.prescription && /*#__PURE__*/React.createElement("div", {
@@ -4755,7 +4757,7 @@ function App() {
   // The plan's note is about the whole day, so it sits once under the session title.
   const dayNote = row => row && row.note && /*#__PURE__*/React.createElement("div", {
     className: "text-[13px] text-white/60 mt-1.5 leading-relaxed"
-  }, row.note);
+  }, sentenceCase(row.note));
   // Progress: best recent set vs where each regular lift stood ~3-10 weeks ago (estimated-1RM).
   const e1rm = h => h.w * (1 + h.r / 30);
   const progressRows = (() => {
@@ -4811,7 +4813,7 @@ function App() {
     month: "short",
     day: "numeric"
   })), dayTypeChip(todayRow)), todayRow ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-    className: "bebas text-[36px] leading-none text-white mt-2"
+    className: "bebas text-[36px] leading-none text-[#A66CFF] mt-2"
   }, todayRow.session), dayNote(todayRow), dayStatus(todayIso) === "done" && /*#__PURE__*/React.createElement("div", {
     className: "text-[12px] text-[#7ED9A8] font-semibold mt-1"
   }, "✓ Logged today"), prescriptionList(todayRow, todayParsed), todayIsLift && /*#__PURE__*/React.createElement("button", {
@@ -4831,7 +4833,7 @@ function App() {
   }, "Tomorrow · ", dayLabel(tomorrowIso, {
     weekday: "short"
   })), dayTypeChip(tomorrowRow)), /*#__PURE__*/React.createElement("div", {
-    className: "bebas text-[24px] leading-none text-white mt-2"
+    className: "bebas text-[24px] leading-none text-[#A66CFF] mt-2"
   }, tomorrowRow ? tomorrowRow.session : "Not planned yet"), dayNote(tomorrowRow), tomorrowRow && !isRestRow(tomorrowRow) && prescriptionList(tomorrowRow, tomorrowParsedCard, tomorrowIso));
   const weekRows = weekDays.map(iso => {
     const r = planFor(iso);
