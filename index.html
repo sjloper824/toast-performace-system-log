@@ -4896,30 +4896,27 @@ function App() {
     className: "text-[11px] text-white/30 mt-2"
   }, "Compares your best recent set with where you started, counting both weight and reps."));
   // ----- Plan chat card -----
-  const shortDay = iso => dayLabel(iso, {
-    weekday: "short",
-    month: "short",
-    day: "numeric"
-  });
   const changeRow = (c, k) => {
     const b = c.before;
     const sameSession = b && String(b.session) === String(c.session);
+    // One short line per changed day: "Thu  Day B → Longer easy run" (details live on the Today screen).
+    const what = sameSession ? /*#__PURE__*/React.createElement(React.Fragment, null, c.session, /*#__PURE__*/React.createElement("span", {
+      className: "text-white/45 font-normal"
+    }, " · targets updated")) : /*#__PURE__*/React.createElement(React.Fragment, null, b && /*#__PURE__*/React.createElement("span", {
+      className: "text-white/40 line-through font-normal mr-1.5"
+    }, b.session), (b ? "→ " : "") + c.session);
     return /*#__PURE__*/React.createElement("div", {
       key: k,
-      className: "py-2 border-b border-white/5 last:border-b-0"
-    }, /*#__PURE__*/React.createElement("div", {
-      className: "text-[11px] font-semibold text-white/45"
-    }, shortDay(c.date)), /*#__PURE__*/React.createElement("div", {
-      className: "text-[14px] text-white font-semibold leading-snug"
-    }, b && !sameSession && /*#__PURE__*/React.createElement("span", {
-      className: "text-white/40 line-through font-normal mr-1.5"
-    }, b.session), sameSession ? c.session : (b ? "→ " : "") + c.session, c.status && c.status !== "planned" && /*#__PURE__*/React.createElement("span", {
+      className: "flex items-baseline gap-3 py-2 border-b border-white/5 last:border-b-0 text-[14px] leading-snug"
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "w-[36px] shrink-0 text-[12px] font-semibold text-white/45"
+    }, dayLabel(c.date, {
+      weekday: "short"
+    })), /*#__PURE__*/React.createElement("span", {
+      className: "text-white font-semibold"
+    }, what, c.status && c.status !== "planned" && /*#__PURE__*/React.createElement("span", {
       className: "ml-1.5 text-[11px] font-normal text-[#e0b877]"
-    }, c.status)), c.prescription && /*#__PURE__*/React.createElement("div", {
-      className: "text-[12px] text-white/55 mt-0.5 leading-relaxed"
-    }, c.prescription), c.note && /*#__PURE__*/React.createElement("div", {
-      className: "text-[12px] text-[#A66CFF] mt-0.5"
-    }, c.note));
+    }, c.status)));
   };
   const chatBubble = (m, i) => {
     if (m.role === "user") return /*#__PURE__*/React.createElement("div", {
