@@ -531,6 +531,124 @@ const PLAN_CHANGE_SCHEMA = {
   }
 };
 
+// ----- Plan rule check -----
+// Every plan-chat proposal is checked here, in code, against Toast's reflow rules
+// before he sees it. A proposal that breaks a rule goes back to Claude to rearrange
+// (up to 2 more tries); if it still breaks one, nothing is proposed and the reply
+// names the conflict.
+//   1. No runs on back-to-back days.
+//   2. At least 1 full day between CrossFit and Day A (2 is better; with 1, only if his legs feel good).
+//   3. At least 48 hours between Day B (trap bar) and CrossFit.
+//   4. Never 3 HARD days in a row.
+//   5. A missed lift moves to the next free day; a run or rest day gives way (prompt only).
+//   6. A session done early replaces that type's next planned one in the same Mon-Sun week
+//      (checked as: at most 1 Day A, 1 Day B, 1 CrossFit and 2 runs per week).
+const PLAN_RULES_TEXT = 'SCHEDULING RULES (checked in code after you answer; a proposal that breaks one is sent back to you):\n'
+  + '1. No runs on back-to-back days.\n'
+  + '2. At least 1 full day between a CrossFit day and Day A, either way round (2 full days is better). With only 1 day between, that Day A\'s note must say to go ahead only if his legs feel good.\n'
+  + '3. At least 48 hours between Day B (heavy trap bar) and CrossFit, either way round.\n'
+  + '4. Never 3 HARD days in a row (Day A, Day B, CrossFit, volleyball and HIIT are HARD).\n'
+  + '5. If a lift is missed, move it to the next free day and let a run or rest day give way.\n'
+  + '6. If a session is done early (e.g. CrossFit on a planned run day), remove that type\'s next planned session this week (Mon-Sun) instead of shifting everything. A week holds at most 1 Day A, 1 Day B, 1 CrossFit day and 2 runs.\n'
+  + 'Make the smallest change that keeps every rule. If no arrangement in the next 7 days keeps them all, return no changes and use "reply" to explain the conflict in one sentence and offer him a choice.';
+
+// What a plan row or logged session counts as: 'A', 'B', 'cf' (CrossFit), 'run', 'hard', or '' (rest/easy).
+function sessionKind_(session, dayType) {
+  var s = String(session || '').toLowerCase().trim();
+  if (!s || s === '-' || /^rest\b/.test(s)) return '';
+  if (/crossfit|\bwod\b|amrap|emom|chipper|metcon/.test(s)) return 'cf';
+  if (/\bday a\b/.test(s)) return 'A';
+  if (/\bday b\b/.test(s)) return 'B';
+  if (/\brun\b|running|elliptical|cardio/.test(s)) return 'run';
+  if (/volleyball|hiit/.test(s)) return 'hard';
+  return String(dayType || '').toUpperCase() === 'HARD' ? 'hard' : '';
+}
+function mondayOf_(iso) { return isoAdd_(iso, -((new Date(iso + 'T12:00:00Z').getUTCDay() + 6) % 7)); }
+function ruleDay_(iso) { return weekdayOf_(iso) + ' ' + Utilities.formatDate(new Date(iso + 'T12:00:00Z'), 'UTC', 'MMM d'); }
+
+// What he actually logged per date: {date: {A:1, run:1, ...}} from the Strength and Runs tabs.
+function loggedKinds_(fromIso, toIso, ss) {
+  var tz = ss.getSpreadsheetTimeZone(), out = {};
+  var add = function (d, k) { if (k) (out[d] = out[d] || {})[k] = 1; };
+  var sh = ss.getSheetByName(SHEET_NAME);
+  if (sh && sh.getLastRow() >= 2) {
+    sh.getRange(2, 2, sh.getLastRow() - 1, 3).getValues().forEach(function (r) {
+      var d = cellIso_(r[0], tz);
+      if (!d || d < fromIso || d > toIso) return;
+      var k = sessionKind_(r[1], 'HARD');
+      if (k !== 'A' && k !== 'B' && String(r[2] || '').indexOf('WOD') === 0) k = 'cf';
+      add(d, k || 'hard');
+    });
+  }
+  var rs = ss.getSheetByName(RUN_SHEET_NAME);
+  if (rs && rs.getLastRow() >= 2) {
+    rs.getRange(2, 2, rs.getLastRow() - 1, 3).getValues().forEach(function (r) {
+      var d = cellIso_(r[0], tz);
+      if (!d || d < fromIso || d > toIso || String(r[2]) !== 'summary') return;
+      var t = String(r[1] || '');
+      add(d, /running|elliptical/i.test(t) ? 'run' : /hiit|volleyball/i.test(t) ? 'hard' : '');
+    });
+  }
+  return out;
+}
+
+// Each date from fromIso to toIso as it would be with `changes` applied:
+// {kinds: {A:1,...}, session: label to show, changed: bool}.
+// Past days and today count what was logged plus rows marked done/swapped; future days count planned rows.
+function planDays_(rows, changes, logged, todayIso, fromIso, toIso) {
+  var byDate = {}, chg = {}, days = {};
+  rows.forEach(function (r) { (byDate[r.date] = byDate[r.date] || []).push(r); });
+  (changes || []).forEach(function (c) { chg[c.date] = c; });
+  for (var d = fromIso; d <= toIso; d = isoAdd_(d, 1)) {
+    var list = chg[d] ? [chg[d]] : (byDate[d] || []);
+    var done = list.filter(function (r) { return r.status === 'done'; });
+    var live = list.filter(function (r) { return r.status !== 'missed' && r.status !== 'moved'; });
+    var use;
+    if (chg[d]) use = live;
+    else if (d < todayIso || (d === todayIso && logged[d])) use = done.length ? done : live.filter(function (r) { return r.status === 'swapped'; });
+    else use = done.length ? done : live;
+    var kinds = {};
+    use.forEach(function (r) { var k = sessionKind_(r.session, r.day_type); if (k) kinds[k] = 1; });
+    if (!chg[d] && d <= todayIso && logged[d]) Object.keys(logged[d]).forEach(function (k) { kinds[k] = 1; });
+    var shown = chg[d] ? chg[d] : (done[0] || live[0] || null);
+    days[d] = { kinds: kinds, session: shown ? shown.session : '', changed: !!chg[d] };
+  }
+  return days;
+}
+
+// Plain-English list of rule breaks that touch today or later.
+function ruleBreaks_(days, todayIso) {
+  var dates = Object.keys(days).sort(), out = [];
+  var has = function (d, k) { return !!(days[d] && days[d].kinds[k]); };
+  var hard = function (d) { var k = days[d] && days[d].kinds; return !!k && !!(k.A || k.B || k.cf || k.hard); };
+  var push = function (t) { if (out.indexOf(t) < 0) out.push(t); };
+  dates.forEach(function (d) {
+    var n1 = isoAdd_(d, 1), n2 = isoAdd_(d, 2);
+    if (n1 >= todayIso && has(d, 'run') && has(n1, 'run')) push('Runs on back-to-back days (' + ruleDay_(d) + ' and ' + ruleDay_(n1) + ').');
+    if (n2 >= todayIso && hard(d) && hard(n1) && hard(n2)) push('Three HARD days in a row (' + ruleDay_(d) + ' to ' + ruleDay_(n2) + ').');
+    if (!has(d, 'cf')) return;
+    [-1, 0, 1].forEach(function (k) {
+      var o = isoAdd_(d, k);
+      if (d < todayIso && o < todayIso) return;
+      if (has(o, 'A')) push('Day A on ' + ruleDay_(o) + ' is too close to CrossFit on ' + ruleDay_(d) + ' (needs at least 1 full day between).');
+      if (has(o, 'B')) push('Day B on ' + ruleDay_(o) + ' is within 48 hours of CrossFit on ' + ruleDay_(d) + '.');
+    });
+  });
+  var weeks = {}, cap = { A: 1, B: 1, cf: 1, run: 2 }, names = { A: 'Day A sessions', B: 'Day B sessions', cf: 'CrossFit days', run: 'runs' };
+  dates.forEach(function (d) {
+    var w = weeks[mondayOf_(d)] = weeks[mondayOf_(d)] || {};
+    Object.keys(days[d].kinds).forEach(function (k) { if (cap[k]) (w[k] = w[k] || []).push(d); });
+  });
+  Object.keys(weeks).sort().forEach(function (wk) {
+    Object.keys(cap).forEach(function (k) {
+      var l = weeks[wk][k] || [];
+      if (l.length > cap[k] && l.some(function (d) { return d >= todayIso; }))
+        push(l.length + ' ' + names[k] + ' in the week of ' + ruleDay_(wk) + ' (' + l.map(ruleDay_).join(', ') + '); a session done early should replace the next planned one.');
+    });
+  });
+  return out;
+}
+
 // Chat about the plan. Proposes changes; writes nothing (the app sends applyPlan when he taps Apply).
 // GET ?action=adjust&token=...&today=YYYY-MM-DD&msg=<text>&history=<JSON [{role:'user'|'coach', text}]>
 function adjustPlan(e) {
@@ -559,6 +677,7 @@ function adjustPlan(e) {
     var system = 'You are the strength and conditioning coach for Stephen "Toast" Loper, a hybrid athlete (Australian Rules footballer, runner, lifter) in his off-season, on a mild cut, with a knee that dislikes cutting and lateral work. '
       + 'He is chatting from his training app. He tells you how he feels or what changed (sore, tired, short on time, did something else today), and you adjust today and the rest of the next 7 days of his plan. '
       + 'Follow the rules document below (weekly rhythm, session definitions, constraints, reflow rules). Use his recent logs to set realistic weights. '
+      + PLAN_RULES_TEXT + ' '
       + 'Changes he will see: give "changes" only for dates that should change, each a full replacement of that day\'s row. Dates must be between ' + todayIso + ' and ' + lastIso + ', except you may update the status and note of a past day in the plan if he tells you what happened on it. '
       + 'Write prescriptions in the same style as the plan: movements separated by "; ", supersets joined by " + ", "NxR @ weight" in lb, ending with "All lb." when there are weights. Keep a session\'s existing movements unless there is a reason to change them. '
       + 'Give every movement a tip in brackets right after its weight, even when nothing changes, saying why you chose that weight and reps compared with his last logged sets, e.g. "(Up from 180 because all 4 sets of 5 were clean on Dec 15)" or "(Staying at 70 because you haven\'t got 5 reps on every set yet)". Tips are shown to him word for word in his app mid-workout: plain English, each sentence starting with a capital letter, no shorthand like "beat 3,5@65,4,3" or "70x3,70x2", and never ";", " + " or brackets inside a tip. '
@@ -573,14 +692,36 @@ function adjustPlan(e) {
       + 'RUNS since ' + from + ':\n' + (recentRunsText_(from, P.ss) || '(none)') + '\n\n'
       + (history.length ? 'EARLIER IN THIS CHAT:\n' + history.slice(-8).map(function (h) { return (h.role === 'user' ? 'Stephen: ' : 'You: ') + String(h.text || '').slice(0, 1500); }).join('\n') + '\n\n' : '')
       + 'Stephen says: ' + msg;
-    var out = claudeJson_(system, user, PLAN_CHANGE_SCHEMA, 8000);
-    var changes = (out.changes || []).filter(function (c) { return c && isoOk_(c.date); });
+    // Check each proposal against the scheduling rules; send it back with what broke, up to 2 more times.
+    var weekFrom = isoAdd_(mondayOf_(todayIso), -2), weekTo = isoAdd_(mondayOf_(lastIso), 6);
+    var logged = loggedKinds_(weekFrom, todayIso, P.ss);
+    var already = ruleBreaks_(planDays_(rows, [], logged, todayIso, weekFrom, weekTo), todayIso);
+    if (already.length) user += '\n\nTHE CURRENT PLAN ALREADY BREAKS THESE RULES (fix them if you are changing nearby days anyway; otherwise leave them):\n- ' + already.join('\n- ');
+    var out, changes, breaks = [], extra = '';
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      out = claudeJson_(system, user + extra, PLAN_CHANGE_SCHEMA, 8000);
+      changes = (out.changes || []).filter(function (c) { return c && isoOk_(c.date); });
+      if (!changes.length) { breaks = []; break; }
+      breaks = ruleBreaks_(planDays_(rows, changes, logged, todayIso, weekFrom, weekTo), todayIso)
+        .filter(function (b) { return already.indexOf(b) < 0; });
+      if (!breaks.length) break;
+      extra = '\n\nYOUR LAST PROPOSAL:\n' + JSON.stringify(out.changes) + '\n\nIT BREAKS THESE RULES:\n- ' + breaks.join('\n- ')
+        + '\nTry a different arrangement that keeps every rule. If none fits in the next 7 days, return no changes and use "reply" to explain the conflict in one sentence and offer him a choice.';
+    }
+    if (breaks.length) {
+      return json({ ok: true, reply: "I couldn't fit that without breaking a rule: " + breaks[0].replace(/\.$/, '') + '. Want me to bend it this once?', changes: [], conflicts: breaks });
+    }
     // Attach each changed day's current row so the app can show before -> after.
     var byDate = {};
     rows.forEach(function (r) { byDate[r.date] = r; });
     changes.forEach(function (c) { c.weekday = weekdayOf_(c.date); c.before = byDate[c.date] || null; });
     changes.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
-    return json({ ok: true, reply: String(out.reply || ''), changes: changes });
+    // The next 7 days as they would look, so he sees the whole week before tapping Apply.
+    var after = planDays_(rows, changes, logged, todayIso, todayIso, lastIso);
+    var week = Object.keys(after).sort().map(function (d) {
+      return { date: d, weekday: weekdayOf_(d), session: after[d].session || 'Rest', changed: after[d].changed };
+    });
+    return json({ ok: true, reply: String(out.reply || ''), changes: changes, week: week });
   } catch (err) { return json({ ok: false, error: String(err.message || err) }); }
 }
 
