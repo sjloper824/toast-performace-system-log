@@ -1285,8 +1285,25 @@ async function chatAdjustRemote(cfg, msg, history, todayIso) {
   if (!d || !d.ok) throw new Error(d && d.error || "Couldn't reach your coach.");
   return {
     reply: d.reply || "",
-    changes: Array.isArray(d.changes) ? d.changes : []
+    changes: Array.isArray(d.changes) ? d.changes : [],
+    week: Array.isArray(d.week) ? d.week : null
   };
+}
+// Demo mode: the next 7 days with the proposal applied, like the backend's "week".
+function demoWeek(planRows, changes, todayIso) {
+  const rows = Array.isArray(planRows) ? planRows : [];
+  return Array.from({
+    length: 7
+  }, (_, i) => {
+    const iso = addDaysIso(todayIso, i);
+    const c = changes.find(x => x.date === iso);
+    const r = rows.find(x => isoDate(x.date) === iso);
+    return {
+      date: iso,
+      session: c ? c.session : r ? r.session : "Rest",
+      changed: !!c
+    };
+  });
 }
 // Demo mode: a canned proposal built from the sample plan, so the flow can be tried without the Sheet.
 function demoAdjust(msg, planRows, todayIso) {
@@ -4269,11 +4286,18 @@ function App() {
     setPlanChatInput("");
     setPlanChatBusy(true);
     try {
-      const out = DEMO ? await new Promise(r => setTimeout(() => r(demoAdjust(msg, planRows, today())), 900)) : await chatAdjustRemote(cfg, msg, history, today());
+      const out = DEMO ? await new Promise(r => setTimeout(() => {
+        const d = demoAdjust(msg, planRows, today());
+        r({
+          ...d,
+          week: demoWeek(planRows, d.changes, today())
+        });
+      }, 900)) : await chatAdjustRemote(cfg, msg, history, today());
       setPlanChat(cur => [...cur, {
         role: "coach",
         text: out.reply || (out.changes.length ? "Here's what I'd change." : "No changes needed."),
         changes: out.changes,
+        week: out.changes.length ? out.week || null : null,
         status: out.changes.length ? "proposed" : undefined
       }]);
     } catch (e) {
@@ -4913,10 +4937,32 @@ function App() {
     }, dayLabel(c.date, {
       weekday: "short"
     })), /*#__PURE__*/React.createElement("span", {
-      className: "text-white font-semibold"
+      className: "text-[#C4A3FF] font-semibold"
     }, what, c.status && c.status !== "planned" && /*#__PURE__*/React.createElement("span", {
       className: "ml-1.5 text-[11px] font-normal text-[#e0b877]"
     }, c.status)));
+  };
+  // A day the proposal leaves alone, shown greyed in the week list.
+  const weekRow = (w, k) => /*#__PURE__*/React.createElement("div", {
+    key: k,
+    className: "flex items-baseline gap-3 py-2 border-b border-white/5 last:border-b-0 text-[14px] leading-snug"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "w-[36px] shrink-0 text-[12px] font-semibold text-white/30"
+  }, dayLabel(w.date, {
+    weekday: "short"
+  })), /*#__PURE__*/React.createElement("span", {
+    className: "text-white/45"
+  }, w.session || "Rest"));
+  // The whole next 7 days (changed days highlighted); earlier-day fixes first. Falls back to just the changes.
+  const proposalRows = m => {
+    if (!Array.isArray(m.week) || !m.week.length) return m.changes.map(changeRow);
+    const byDate = {};
+    m.changes.forEach(c => {
+      byDate[c.date] = c;
+    });
+    const first = m.week[0].date;
+    const earlier = m.changes.filter(c => c.date < first).map((c, k) => changeRow(c, "e" + k));
+    return [...earlier, ...m.week.map((w, k) => byDate[w.date] ? changeRow(byDate[w.date], k) : weekRow(w, k))];
   };
   const chatBubble = (m, i) => {
     if (m.role === "user") return /*#__PURE__*/React.createElement("div", {
@@ -4927,7 +4973,7 @@ function App() {
     }, m.text));
     const proposal = m.changes && m.changes.length > 0 && /*#__PURE__*/React.createElement("div", {
       className: "mt-2 bg-[#141414] rounded-xl px-3 py-1 " + (m.status === "discarded" ? "opacity-40" : "")
-    }, m.changes.map(changeRow), m.status === "proposed" && /*#__PURE__*/React.createElement("div", {
+    }, proposalRows(m), m.status === "proposed" && /*#__PURE__*/React.createElement("div", {
       className: "flex gap-2 py-2.5"
     }, /*#__PURE__*/React.createElement("button", {
       onClick: () => applyPlanChat(i),
